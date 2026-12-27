@@ -19,6 +19,7 @@ import android.os.storage.StorageManager
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.view.View
+import android.view.WindowManager
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.CheckBox
@@ -84,6 +85,7 @@ class MainActivity : AppCompatActivity() {
     private var pitEntries = mutableListOf<PitEntry>()
     private var rawPitBytes: ByteArray? = null
     private var cachedTarEntry: OdinUtils.TarEntryInfo? = null
+    private var md5Failed = false
     private var lastRawUsbName: String? = null
     private var lastRawUsbText: String? = null
     private val ACTION_USB_PERMISSION = "com.yasin.samotgflasher.USB_PERMISSION"
@@ -93,6 +95,7 @@ class MainActivity : AppCompatActivity() {
             selectedFileUri = uri
             selectedFileName = getFileName(uri)
             cachedTarEntry = null
+            md5Failed = false
             tvFileStatus.text = "Dosya: $selectedFileName"
             log("Seçilen dosya: $selectedFileName")
             updateButtons()
@@ -410,13 +413,29 @@ class MainActivity : AppCompatActivity() {
     private fun confirmAndFlash() {
         val uri = selectedFileUri ?: return
         val name = selectedFileName.ifBlank { uri.lastPathSegment ?: "recovery.img" }
+        if (md5Failed) {
+            AlertDialog.Builder(this)
+                .setTitle("MD5 Hatası - Engellendi")
+                .setMessage("Seçilen .tar.md5 dosyasının doğrulaması başarısız oldu. Bozuk dosya telefona zarar verebileceği için flaşlama engellendi.")
+                .setPositiveButton("Tamam", null)
+                .show()
+            return
+        }
+
         val selEntry = getSelectedPartition()
         val tarPart = cachedTarEntry?.name ?: selectedFileName
         val targetInfo = selEntry?.let { "[${it.identifier}] ${it.partitionName}" } ?: "RECOVERY (PIT'ten okunacak)"
 
+        val mismatchWarning = if (selEntry != null && selEntry.flashFileName.isNotBlank() &&
+            !tarPart.lowercase().contains(selEntry.flashFileName.lowercase()) &&
+            !tarPart.lowercase().contains(selEntry.partitionName.lowercase())
+        ) {
+            "\n\nDİKKAT: Dosya adı ($tarPart) ile hedef bölüm (${selEntry.partitionName} -> ${selEntry.flashFileName}) uyuşmuyor gibi görünüyor!"
+        } else ""
+
         AlertDialog.Builder(this)
             .setTitle("Flaşlamayı Onayla")
-            .setMessage("Dosya: $tarPart\nHedef: $targetInfo\n\nBu dosyanın bağlı telefonun modeline uygun olduğundan emin ol. Kabloyu işlem bitene kadar çıkarma.")
+            .setMessage("Dosya: $tarPart\nHedef: $targetInfo$mismatchWarning\n\nKabloyu işlem bitene kadar çıkarma.")
             .setPositiveButton("Flaşla") { _, _ ->
                 Thread { flashRecovery(uri) }.start()
             }
@@ -615,7 +634,10 @@ class MainActivity : AppCompatActivity() {
     private fun flashRecovery(uri: Uri) {
         isBusy = true
         updateButtons()
-        runOnUiThread { progressBar.progress = 0 }
+        runOnUiThread {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            progressBar.progress = 0
+        }
 
         try {
             log("--- TWRP FLAŞLAMA BAŞLADI ---")
@@ -697,9 +719,13 @@ class MainActivity : AppCompatActivity() {
                     entry.identifier,
                     1
                 )
-                if (endResp == null) {
+                if (endResp == null || endResp.size < 4) {
                     log("HATA: Flash bitiş onayı alınamadı (0x66/3).")
                     return
+                }
+                val endCode = ByteBuffer.wrap(endResp).order(ByteOrder.LITTLE_ENDIAN).getInt(0)
+                if (endCode != 0x66) {
+                    log("UYARI: Beklenmeyen bitiş cevabı: 0x${endCode.toString(16)}")
                 }
 
                 log("BAŞARILI! ${entry.partitionName} bölümüne yazıldı.")
@@ -716,6 +742,7 @@ class MainActivity : AppCompatActivity() {
         } catch (e: Exception) {
             log("FLAŞLAMA HATASI: ${e.javaClass.simpleName}: ${e.message}")
         } finally {
+            runOnUiThread { window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
             isBusy = false
             updateButtons()
         }
@@ -882,6 +909,7 @@ class MainActivity : AppCompatActivity() {
             val raw = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return
             if (checkMd5) {
                 val (ok, msg) = OdinUtils.verifyTarMd5(raw)
+                md5Failed = !ok
                 log(msg)
             }
             val entries = OdinUtils.listTarEntries(raw)
