@@ -728,6 +728,14 @@ class MainActivity : AppCompatActivity() {
                     return
                 }
 
+                // Tüm dosyayı tek bir 0x66 sekansı olarak bildir
+                val seqHdr = sendCmd(ch, 0x66, 2, totalSize)
+                log("SEQ HDR (0x66/2 total=$totalSize) -> ${seqHdr?.joinToString("") { "%02x".format(it) } ?: "NULL"}")
+                if (seqHdr == null) {
+                    log("HATA: Sekans başlığı reddedildi (0x66/2).")
+                    return
+                }
+
                 var offset = 0
                 var partIdx = 0
                 val padBuf = ByteArray(packetSize)
@@ -737,14 +745,7 @@ class MainActivity : AppCompatActivity() {
                     val sendLen = minOf(packetSize, remaining)
                     val isLast = (offset + sendLen >= totalSize)
 
-                    val partHdr = sendCmd(ch, 0x66, 2, sendLen)
-                    if (partIdx < 3) {
-                        log("HDR #$partIdx -> ${partHdr?.joinToString("") { "%02x".format(it) } ?: "NULL"}")
-                    }
-                    if (partHdr == null) {
-                        log("HATA: Parça başlığı reddedildi (#$partIdx).")
-                        return
-                    }
+
 
                     System.arraycopy(imgBytes, offset, padBuf, 0, sendLen)
                     if (sendLen < packetSize) {
@@ -780,28 +781,7 @@ class MainActivity : AppCompatActivity() {
                     }
 
                     // Her 0x66/2 parçasını 0x66/3 ile flash'a yaz/kapat (son parçada eof=1)
-                    val seqEnd = sendCmd(
-                        ch,
-                        0x66,
-                        3,
-                        0,
-                        sendLen,
-                        0,
-                        entry.deviceType,
-                        entry.identifier,
-                        if (isLast) 1 else 0
-                    )
-                    if (partIdx < 3 || isLast) {
-                        log("END #$partIdx (eof=${if (isLast) 1 else 0}) -> ${seqEnd?.joinToString("") { "%02x".format(it) } ?: "NULL"}")
-                    }
-                    if (seqEnd == null || seqEnd.size < 4) {
-                        log("HATA: Parça bitiş onayı alınamadı (0x66/3 #$partIdx).")
-                        return
-                    }
-                    val endCode = ByteBuffer.wrap(seqEnd).order(ByteOrder.LITTLE_ENDIAN).getInt(0)
-                    if (endCode != 0x66) {
-                        log("UYARI: Beklenmeyen 0x66/3 cevabı (#$partIdx): 0x${endCode.toString(16)}")
-                    }
+
 
                     offset += sendLen
                     partIdx++
@@ -810,6 +790,28 @@ class MainActivity : AppCompatActivity() {
                     if (partIdx % 16 == 0 || isLast) {
                         log("Yazılıyor: %$pct ($partIdx / $partCount)")
                     }
+                }
+
+                // Tüm paketler bittikten sonra tek seferde flash'a yaz (eof=1)
+                val seqEnd = sendCmd(
+                    ch,
+                    0x66,
+                    3,
+                    0,
+                    totalSize,
+                    0,
+                    entry.deviceType,
+                    entry.identifier,
+                    1
+                )
+                log("END (0x66/3 total=$totalSize) -> ${seqEnd?.joinToString("") { "%02x".format(it) } ?: "NULL"}")
+                if (seqEnd == null || seqEnd.size < 4) {
+                    log("HATA: Flash bitiş onayı alınamadı (0x66/3).")
+                    return
+                }
+                val endCode = ByteBuffer.wrap(seqEnd).order(ByteOrder.LITTLE_ENDIAN).getInt(0)
+                if (endCode != 0x66) {
+                    log("UYARI: Beklenmeyen 0x66/3 cevabı: 0x${endCode.toString(16)}")
                 }
 
                 log("BAŞARILI! ${entry.partitionName} bölümüne yazıldı.")
