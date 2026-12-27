@@ -168,7 +168,14 @@ class MainActivity : AppCompatActivity() {
             refreshStorageInfo()
         }
 
-        findViewById<Button>(R.id.btnUsbRefresh).setOnClickListener { refreshStorageInfo() }
+        findViewById<Button>(R.id.btnUsbRefresh).setOnClickListener {
+            val massDev = usbManager.deviceList.values.firstOrNull { UsbScsiHelper.findMassStorageInterface(it) != null }
+            if (massDev != null) {
+                requestOrReadRawUsb(massDev)
+            } else {
+                refreshStorageInfo()
+            }
+        }
         findViewById<Button>(R.id.btnSdRefresh).setOnClickListener { refreshStorageInfo() }
         findViewById<Button>(R.id.btnUsbFormat).setOnClickListener {
             showFormatDialog("USB Bellek", spinnerUsbFs.selectedItem.toString(), isUsb = true)
@@ -760,9 +767,10 @@ class MainActivity : AppCompatActivity() {
                     return@Thread
                 }
                 val info = UsbScsiHelper.readDiskInfo(conn, epOut, epIn)
+                val fsName = if (info != null) UsbScsiHelper.detectFilesystem(conn, epOut, epIn) else "Bilinmiyor"
                 conn.releaseInterface(iface)
                 if (info != null) {
-                    val text = "USB Bellek (RAW SCSI)\nModel: ${info.vendor} ${info.product}\nToplam: ${formatBytes(info.totalBytes)}\nSektör: ${info.blockSize} byte (${info.totalBlocks} blok)"
+                    val text = "USB Bellek (RAW SCSI)\nModel: ${info.vendor} ${info.product}\nFormat: $fsName\nToplam: ${formatBytes(info.totalBytes)}\nSektör: ${info.blockSize} byte (${info.totalBlocks} blok)"
                     lastRawUsbName = device.deviceName
                     lastRawUsbText = text
                     runOnUiThread {

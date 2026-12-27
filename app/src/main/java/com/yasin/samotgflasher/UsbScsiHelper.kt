@@ -100,4 +100,51 @@ object UsbScsiHelper {
 
         return ScsiDiskInfo(vendor, product, blockSize, totalBlocks, totalBytes)
     }
+
+    fun readSector(
+        conn: UsbDeviceConnection,
+        epOut: UsbEndpoint,
+        epIn: UsbEndpoint,
+        tag: Int,
+        lba: Long
+    ): ByteArray? {
+        val cdb = ByteBuffer.allocate(10).order(ByteOrder.BIG_ENDIAN)
+        cdb.put(0x28.toByte()) // READ (10)
+        cdb.put(0.toByte())
+        cdb.putInt(lba.toInt())
+        cdb.put(0.toByte())
+        cdb.putShort(1.toShort()) // 1 sektor (512 byte)
+        cdb.put(0.toByte())
+        return scsiCommandIn(conn, epOut, epIn, tag, cdb.array(), 512)
+    }
+
+    fun detectFilesystem(conn: UsbDeviceConnection, epOut: UsbEndpoint, epIn: UsbEndpoint): String {
+        val mbr = readSector(conn, epOut, epIn, 10, 0L) ?: return "Okunamadı"
+        val sig = ((mbr[511].toInt() and 0xFF) shl 8) or (mbr[510].toInt() and 0xFF)
+        if (sig != 0xAA55) return "RAW / Tablosuz"
+
+        // MBR 1. bölüm tipi ve başlangıç LBA'sı
+        val partType = mbr[450].toInt() and 0xFF
+        val startLba = ByteBuffer.wrap(mbr, 454, 4).order(ByteOrder.LITTLE_ENDIAN).int.toLong() and 0xFFFFFFFFL
+
+        if (partType == 0xEE) return "GPT Bölümlü (exFAT/NTFS/ext4 olabilir)"
+        val targetLba = if (startLba > 0) startLba else 0L
+
+        val vbr = readSector(conn, epOut, epIn, 11, targetLba) ?: return "Bölüm okunamadı (Tip: 0x${partType.toString(16)})"
+        val oem = String(vbr, 3, 8, StandardCharsets.US_ASCII)
+        val fat32Tag = String(vbr, 82, 8, StandardCharsets.US_ASCII)
+        val fat16Tag = String(vbr, 54, 8, StandardCharsets.US_ASCII)
+
+        return when {
+            oem.startsWith("EXFAT") -> "exFAT"
+            oem.startsWith("NTFS") -> "NTFS"
+            fat32Tag.startsWith("FAT32") -> "FAT32"
+            fat16Tag.startsWith("FAT") -> "FAT16 / FAT"
+            partType == 0x83 -> "Linux (ext2/ext3/ext4)"
+            partType == 0x07 -> "exFAT / NTFS (MBR 0x07)"
+            partType == 0x0C || partType == 0x0B -> "FAT32 (MBR 0x${partType.toString(16)})"
+            partType == 0x00 -> "Boş / RAW"
+            else -> "Bilinmeyen (MBR Tip: 0x${partType.toString(16)})"
+        }
+    }
 }
