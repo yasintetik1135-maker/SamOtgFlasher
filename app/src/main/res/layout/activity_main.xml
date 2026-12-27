@@ -9,11 +9,11 @@
     <TextView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="SamOtg TWRP Flasher (v2)"
+        android:text="SamOtg TWRP Flasher (v3)"
         android:textColor="#FFFFFF"
         android:textSize="22sp"
         android:textStyle="bold"
-        android:paddingBottom="12dp"/>
+        android:paddingBottom="10dp"/>
 
     <TextView
         android:id="@+id/tvDeviceStatus"
@@ -21,10 +21,10 @@
         android:layout_height="wrap_content"
         android:text="Cihaz: Bağlı değil"
         android:textColor="#FFB74D"
-        android:textSize="15sp"
+        android:textSize="14sp"
         android:padding="10dp"
         android:background="#1E1E1E"
-        android:layout_marginBottom="10dp"/>
+        android:layout_marginBottom="8dp"/>
 
     <TextView
         android:id="@+id/tvFileStatus"
@@ -35,7 +35,7 @@
         android:textSize="14sp"
         android:padding="10dp"
         android:background="#1E1E1E"
-        android:layout_marginBottom="12dp"/>
+        android:layout_marginBottom="10dp"/>
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -56,7 +56,7 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:text="Dosya Seç"
+            android:text="TWRP Seç"
             android:layout_marginStart="6dp"/>
     </LinearLayout>
 
@@ -64,16 +64,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="horizontal"
-        android:layout_marginBottom="12dp">
-
-        <Button
-            android:id="@+id/btnDetect"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:text="Handshake"
-            android:enabled="false"
-            android:layout_marginEnd="6dp"/>
+        android:layout_marginBottom="8dp">
 
         <Button
             android:id="@+id/btnReadPit"
@@ -82,8 +73,36 @@
             android:layout_weight="1"
             android:text="PIT Oku"
             android:enabled="false"
+            android:layout_marginEnd="6dp"/>
+
+        <Button
+            android:id="@+id/btnReboot"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Yeniden Başlat"
+            android:enabled="false"
             android:layout_marginStart="6dp"/>
     </LinearLayout>
+
+    <Button
+        android:id="@+id/btnFlash"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="RECOVERY (TWRP) FLAŞLA"
+        android:backgroundTint="#C62828"
+        android:textColor="#FFFFFF"
+        android:enabled="false"
+        android:layout_marginBottom="8dp"/>
+
+    <ProgressBar
+        android:id="@+id/progressBar"
+        style="?android:attr/progressBarStyleHorizontal"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:max="100"
+        android:progress="0"
+        android:layout_marginBottom="8dp"/>
 
     <ScrollView
         android:id="@+id/scrollLog"
