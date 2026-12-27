@@ -175,13 +175,12 @@ object AdbRebootHelper {
             val buf = ByteArray(len)
             var off = 0
             while (off < len) {
-                val n = conn.bulkTransfer(epIn, buf, len - off, 5000)
+                val remain = len - off
+                val tmp = ByteArray(remain)
+                val n = conn.bulkTransfer(epIn, tmp, remain, 5000)
                 if (n <= 0) return null
-                // Android 9+ bulkTransfer offset almaz; tek seferlik büyük paket varsayımı için:
-                if (off == 0) {
-                    System.arraycopy(buf, 0, buf, 0, n)
-                    off += n
-                } else break
+                System.arraycopy(tmp, 0, buf, off, n)
+                off += n
             }
             buf
         } else ByteArray(0)

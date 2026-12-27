@@ -819,10 +819,22 @@ class MainActivity : AppCompatActivity() {
                 log("HATA: USB kanalı açılamadı.")
                 return
             }
-            sendCmd(ch, 0x67, 0)
-            sendCmd(ch, 0x67, 1)
+            if (!sessionOpen) {
+                if (!ensureSession(ch)) {
+                    log("HATA: Yeniden başlatma için Odin oturumu açılamadı.")
+                    return
+                }
+            }
+            val rEnd = sendCmd(ch, 0x67, 0)
+            log("CMD 0x67/0 (end) -> ${rEnd?.joinToString("") { "%02x".format(it) } ?: "NULL"}")
+            val rReboot = sendCmd(ch, 0x67, 1)
+            log("CMD 0x67/1 (reboot) -> ${rReboot?.joinToString("") { "%02x".format(it) } ?: "NULL"}")
             closeActiveChannel()
-            log("Yeniden başlatma komutu gönderildi.")
+            if (rReboot != null || rEnd != null) {
+                log("Yeniden başlatma komutu gönderildi.")
+            } else {
+                log("HATA: Cihaz yeniden başlatma komutuna yanıt vermedi. (Ses Kısma + Güç 7 sn ile çıkabilirsin.)")
+            }
         } finally {
             isBusy = false
             updateButtons()
