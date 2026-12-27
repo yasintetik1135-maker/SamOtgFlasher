@@ -459,7 +459,10 @@ class MainActivity : AppCompatActivity() {
 
     
     private fun getOrOpenChannel(): OdinChannel? {
-        activeChannel?.let { return it }
+        activeChannel?.let {
+            if (it.conn.fileDescriptor >= 0) return it
+            closeActiveChannel()
+        }
         val ch = openOdinChannel() ?: return null
         activeChannel = ch
         return ch
@@ -508,7 +511,7 @@ class MainActivity : AppCompatActivity() {
         val out = pkt.array()
         val sent = ch.conn.bulkTransfer(ch.epOut, out, out.size, 8000)
         if (sent <= 0) {
-            log("USB OUT hatası cmd=0x${cmd.toString(16)} arg1=$arg1 sent=$sent")
+            log("USB OUT hatası cmd=0x${cmd.toString(16)} arg1=$arg1 sent=$sent (fd=${ch.conn.fileDescriptor})")
             return null
         }
         val resp = ByteArray(8)
@@ -635,7 +638,7 @@ class MainActivity : AppCompatActivity() {
                 } else {
                     log("RECOVERY bölümü bulunamadı veya PIT okunamadı.")
                 }
-            } ?: log("HATA: USB kanalı açılamadı.")
+            }
         } finally {
             isBusy = false
             updateButtons()
@@ -674,7 +677,9 @@ class MainActivity : AppCompatActivity() {
             val totalSize = imgBytes.size
             log("Gönderilecek imaj boyutu: $totalSize byte (${totalSize / 1024} KB)")
 
-            openOdinChannel()?.use { ch ->
+            val ch = getOrOpenChannel()
+            if (ch == null) { log("HATA: USB kanalı açılamadı."); return }
+            run {
                 if (!ensureSession(ch)) return
                 val entry = getSelectedPartition() ?: run {
                     if (!readPitInternal(ch)) {
