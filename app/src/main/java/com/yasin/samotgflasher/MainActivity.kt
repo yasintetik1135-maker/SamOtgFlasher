@@ -32,6 +32,7 @@ class MainActivity : AppCompatActivity() {
 
     private var targetDevice: UsbDevice? = null
     private var selectedFileUri: Uri? = null
+    private var receiverRegistered = false
 
     private val ACTION_USB_PERMISSION = "com.yasin.samotgflasher.USB_PERMISSION"
 
@@ -78,68 +79,89 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
-        usbManager = getSystemService(Context.USB_SERVICE) as UsbManager
         tvDeviceStatus = findViewById(R.id.tvDeviceStatus)
         tvFileStatus = findViewById(R.id.tvFileStatus)
         tvLog = findViewById(R.id.tvLog)
         scrollLog = findViewById(R.id.scrollLog)
         btnDetect = findViewById(R.id.btnDetect)
 
-        val filter = IntentFilter().apply {
-            addAction(ACTION_USB_PERMISSION)
-            addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(usbReceiver, filter, RECEIVER_NOT_EXPORTED)
-        } else {
-            registerReceiver(usbReceiver, filter)
-        }
+        try {
+            usbManager = getSystemService(Context.USB_SERVICE) as UsbManager
 
-        findViewById<Button>(R.id.btnScan).setOnClickListener { scanDevices() }
-        findViewById<Button>(R.id.btnSelectFile).setOnClickListener {
-            filePicker.launch(arrayOf("*/*"))
-        }
-        btnDetect.setOnClickListener { testOdinHandshake() }
+            val filter = IntentFilter().apply {
+                addAction(ACTION_USB_PERMISSION)
+                addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(usbReceiver, filter, RECEIVER_EXPORTED)
+            } else {
+                registerReceiver(usbReceiver, filter)
+            }
+            receiverRegistered = true
 
-        scanDevices()
+            findViewById<Button>(R.id.btnScan).setOnClickListener { scanDevices() }
+            findViewById<Button>(R.id.btnSelectFile).setOnClickListener {
+                filePicker.launch(arrayOf("*/*"))
+            }
+            btnDetect.setOnClickListener {
+                Thread { testOdinHandshake() }.start()
+            }
+
+            scanDevices()
+        } catch (e: Exception) {
+            log("BAŞLATMA HATASI: ${e.javaClass.simpleName}: ${e.message}")
+        }
     }
 
     private fun scanDevices() {
-        val list = usbManager.deviceList.values
-        if (list.isEmpty()) {
-            tvDeviceStatus.text = "Cihaz: Bağlı değil"
-            btnDetect.isEnabled = false
-            log("Bağlı USB cihazı bulunamadı.")
-            return
-        }
+        try {
+            val list = usbManager.deviceList.values
+            if (list.isEmpty()) {
+                tvDeviceStatus.text = "Cihaz: Bağlı değil"
+                btnDetect.isEnabled = false
+                log("Bağlı USB cihazı bulunamadı.")
+                return
+            }
 
-        val sam = list.firstOrNull { it.vendorId == 0x04E8 }
-        if (sam == null) {
-            log("Cihaz bulundu ama Samsung (0x04E8) değil: ${list.joinToString { "0x${it.vendorId.toString(16)}" }}")
-            return
-        }
+            val sam = list.firstOrNull { it.vendorId == 0x04E8 }
+            if (sam == null) {
+                log("Cihaz bulundu ama Samsung (0x04E8) değil: ${list.joinToString { "0x${it.vendorId.toString(16)}" }}")
+                return
+            }
 
-        log("Samsung cihaz algılandı (PID: 0x${sam.productId.toString(16)}). İzin isteniyor...")
-        if (usbManager.hasPermission(sam)) {
-            targetDevice = sam
-            tvDeviceStatus.text = "Cihaz: Samsung Bağlı (VID:0x04e8 PID:0x${sam.productId.toString(16)})"
-            btnDetect.isEnabled = true
-            log("USB izni zaten mevcut.")
-        } else {
-            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
-            val pi = PendingIntent.getBroadcast(this, 0, Intent(ACTION_USB_PERMISSION), flags)
-            usbManager.requestPermission(sam, pi)
+            log("Samsung cihaz algılandı (PID: 0x${sam.productId.toString(16)}). İzin isteniyor...")
+            if (usbManager.hasPermission(sam)) {
+                targetDevice = sam
+                tvDeviceStatus.text = "Cihaz: Samsung Bağlı (VID:0x04e8 PID:0x${sam.productId.toString(16)})"
+                btnDetect.isEnabled = true
+                log("USB izni zaten mevcut.")
+            } else {
+                val permIntent = Intent(ACTION_USB_PERMISSION).apply {
+                    setPackage(packageName)
+                }
+                val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                } else {
+                    PendingIntent.FLAG_UPDATE_CURRENT
+                }
+                val pi = PendingIntent.getBroadcast(this, 0, permIntent, flags)
+                usbManager.requestPermission(sam, pi)
+            }
+        } catch (e: Exception) {
+            log("TARAMA HATASI: ${e.javaClass.simpleName}: ${e.message}")
         }
     }
 
     private fun testOdinHandshake() {
         val device = targetDevice ?: return
-        val conn: UsbDeviceConnection = usbManager.openDevice(device) ?: run {
-            log("HATA: USB bağlantısı açılamadı.")
-            return
-        }
-
+        var conn: UsbDeviceConnection? = null
         try {
+            conn = usbManager.openDevice(device)
+            if (conn == null) {
+                log("HATA: USB bağlantısı açılamadı.")
+                return
+            }
+
             log("Arayüz sayısı: ${device.interfaceCount}, FD: ${conn.fileDescriptor}")
             var dataIn: UsbEndpoint? = null
             var dataOut: UsbEndpoint? = null
@@ -194,8 +216,10 @@ class MainActivity : AppCompatActivity() {
             }
 
             conn.releaseInterface(iface)
+        } catch (e: Exception) {
+            log("TEST HATASI: ${e.javaClass.simpleName}: ${e.message}")
         } finally {
-            conn.close()
+            conn?.close()
         }
     }
 
@@ -219,6 +243,10 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
-        unregisterReceiver(usbReceiver)
+        if (receiverRegistered) {
+            try {
+                unregisterReceiver(usbReceiver)
+            } catch (_: Exception) {}
+        }
     }
 }
