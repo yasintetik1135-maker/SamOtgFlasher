@@ -287,8 +287,22 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showFormatDialog(label: String, fs: String, isUsb: Boolean) {
+        if (isUsb && fs == "FAT32") {
+            val massDev = usbManager.deviceList.values.firstOrNull { UsbScsiHelper.findMassStorageInterface(it) != null }
+            if (massDev != null) {
+                AlertDialog.Builder(this)
+                    .setTitle("USB FAT32 Biçimlendirme")
+                    .setMessage("UYARI: Bağlı USB bellekteki TÜM veriler kalıcı olarak silinecek!\n\nDevam edilsin mi?")
+                    .setPositiveButton("SİL VE BİÇİMLENDİR") { _, _ ->
+                        startRawUsbFormat(massDev)
+                    }
+                    .setNegativeButton("İptal", null)
+                    .show()
+                return
+            }
+        }
         val msg = if (isUsb) {
-            "$label için $fs seçildi.\n\nNot: Rootsuz raw FAT32/exFAT motoru v4.1'de eklenecek. Şimdilik sistem depolama ayarlarını açabilir veya root/Shizuku üzerinden biçimlendirme için onaylayabilirsin."
+            "$label için $fs seçildi.\n\nFAT32 doğrudan rootsuz desteklenir; exFAT/NTFS/ext4 için sistem ayarları veya root/Shizuku gerekir."
         } else {
             "$label için $fs seçildi.\n\nTelefonun dahili SD yuvasına Android doğrudan yazmaya izin vermez. Sistem depolama ekranını açıp biçimlendirme yapabilirsin."
         }
@@ -752,6 +766,39 @@ class MainActivity : AppCompatActivity() {
                 }
             } catch (e: Exception) {
                 log("SCSI HATASI: ${e.message}")
+            } finally {
+                conn.close()
+            }
+        }.start()
+    }
+
+    private fun startRawUsbFormat(device: UsbDevice) {
+        if (!usbManager.hasPermission(device)) {
+            requestOrReadRawUsb(device)
+            log("Önce USB iznini onaylayıp tekrar Biçimlendir'e bas.")
+            return
+        }
+        Thread {
+            log("--- USB FAT32 BİÇİMLENDİRME BAŞLADI ---")
+            val triple = UsbScsiHelper.findMassStorageInterface(device) ?: return@Thread
+            val (iface, epIn, epOut) = triple
+            val conn = usbManager.openDevice(device) ?: return@Thread
+            try {
+                if (!conn.claimInterface(iface, true)) {
+                    log("HATA: USB arayüzü alınamadı.")
+                    return@Thread
+                }
+                val info = UsbScsiHelper.readDiskInfo(conn, epOut, epIn)
+                if (info == null) {
+                    log("HATA: Disk bilgisi okunamadı.")
+                    return@Thread
+                }
+                UsbFormatter.formatFat32(conn, epOut, epIn, info.totalBlocks) { msg ->
+                    log(msg)
+                }
+                conn.releaseInterface(iface)
+            } catch (e: Exception) {
+                log("FORMAT HATASI: ${e.message}")
             } finally {
                 conn.close()
             }
