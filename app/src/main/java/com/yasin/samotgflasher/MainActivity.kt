@@ -9,6 +9,7 @@ import android.hardware.usb.UsbConstants
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbDeviceConnection
 import android.hardware.usb.UsbEndpoint
+import android.hardware.usb.UsbInterface
 import android.hardware.usb.UsbManager
 import android.net.Uri
 import android.os.Build
@@ -19,6 +20,8 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
 
 class MainActivity : AppCompatActivity() {
@@ -29,6 +32,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvLog: TextView
     private lateinit var scrollLog: ScrollView
     private lateinit var btnDetect: Button
+    private lateinit var btnReadPit: Button
 
     private var targetDevice: UsbDevice? = null
     private var selectedFileUri: Uri? = null
@@ -57,10 +61,7 @@ class MainActivity : AppCompatActivity() {
                     }
                     val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
                     if (granted && device != null) {
-                        targetDevice = device
-                        tvDeviceStatus.text = "Cihaz: Samsung Bağlı (VID:0x${device.vendorId.toString(16)} PID:0x${device.productId.toString(16)})"
-                        btnDetect.isEnabled = true
-                        log("USB izni onaylandı: ${device.deviceName}")
+                        onDeviceReady(device)
                     } else {
                         log("USB izni reddedildi.")
                     }
@@ -68,6 +69,7 @@ class MainActivity : AppCompatActivity() {
                 UsbManager.ACTION_USB_DEVICE_DETACHED -> {
                     targetDevice = null
                     btnDetect.isEnabled = false
+                    btnReadPit.isEnabled = false
                     tvDeviceStatus.text = "Cihaz: Bağlantı kesildi"
                     log("USB cihazı çıkarıldı.")
                 }
@@ -84,10 +86,10 @@ class MainActivity : AppCompatActivity() {
         tvLog = findViewById(R.id.tvLog)
         scrollLog = findViewById(R.id.scrollLog)
         btnDetect = findViewById(R.id.btnDetect)
+        btnReadPit = findViewById(R.id.btnReadPit)
 
         try {
             usbManager = getSystemService(Context.USB_SERVICE) as UsbManager
-
             val filter = IntentFilter().apply {
                 addAction(ACTION_USB_PERMISSION)
                 addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
@@ -100,17 +102,22 @@ class MainActivity : AppCompatActivity() {
             receiverRegistered = true
 
             findViewById<Button>(R.id.btnScan).setOnClickListener { scanDevices() }
-            findViewById<Button>(R.id.btnSelectFile).setOnClickListener {
-                filePicker.launch(arrayOf("*/*"))
-            }
-            btnDetect.setOnClickListener {
-                Thread { testOdinHandshake() }.start()
-            }
+            findViewById<Button>(R.id.btnSelectFile).setOnClickListener { filePicker.launch(arrayOf("*/*")) }
+            btnDetect.setOnClickListener { Thread { runHandshake() }.start() }
+            btnReadPit.setOnClickListener { Thread { readPit() }.start() }
 
             scanDevices()
         } catch (e: Exception) {
             log("BAŞLATMA HATASI: ${e.javaClass.simpleName}: ${e.message}")
         }
+    }
+
+    private fun onDeviceReady(device: UsbDevice) {
+        targetDevice = device
+        tvDeviceStatus.text = "Cihaz: Samsung Bağlı (VID:0x${device.vendorId.toString(16)} PID:0x${device.productId.toString(16)})"
+        btnDetect.isEnabled = true
+        btnReadPit.isEnabled = true
+        log("USB izni hazır: PID 0x${device.productId.toString(16)}")
     }
 
     private fun scanDevices() {
@@ -119,108 +126,177 @@ class MainActivity : AppCompatActivity() {
             if (list.isEmpty()) {
                 tvDeviceStatus.text = "Cihaz: Bağlı değil"
                 btnDetect.isEnabled = false
+                btnReadPit.isEnabled = false
                 log("Bağlı USB cihazı bulunamadı.")
                 return
             }
-
             val sam = list.firstOrNull { it.vendorId == 0x04E8 }
             if (sam == null) {
-                log("Cihaz bulundu ama Samsung (0x04E8) değil: ${list.joinToString { "0x${it.vendorId.toString(16)}" }}")
+                log("Samsung (0x04E8) cihaz bulunamadı.")
                 return
             }
-
-            log("Samsung cihaz algılandı (PID: 0x${sam.productId.toString(16)}). İzin isteniyor...")
             if (usbManager.hasPermission(sam)) {
-                targetDevice = sam
-                tvDeviceStatus.text = "Cihaz: Samsung Bağlı (VID:0x04e8 PID:0x${sam.productId.toString(16)})"
-                btnDetect.isEnabled = true
-                log("USB izni zaten mevcut.")
+                onDeviceReady(sam)
             } else {
-                val permIntent = Intent(ACTION_USB_PERMISSION).apply {
-                    setPackage(packageName)
-                }
+                val permIntent = Intent(ACTION_USB_PERMISSION).apply { setPackage(packageName) }
                 val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
                 } else {
                     PendingIntent.FLAG_UPDATE_CURRENT
                 }
-                val pi = PendingIntent.getBroadcast(this, 0, permIntent, flags)
-                usbManager.requestPermission(sam, pi)
+                usbManager.requestPermission(sam, PendingIntent.getBroadcast(this, 0, permIntent, flags))
             }
         } catch (e: Exception) {
-            log("TARAMA HATASI: ${e.javaClass.simpleName}: ${e.message}")
+            log("TARAMA HATASI: ${e.message}")
         }
     }
 
-    private fun testOdinHandshake() {
-        val device = targetDevice ?: return
-        var conn: UsbDeviceConnection? = null
-        try {
-            conn = usbManager.openDevice(device)
-            if (conn == null) {
-                log("HATA: USB bağlantısı açılamadı.")
+    private data class OdinChannel(
+        val conn: UsbDeviceConnection,
+        val iface: UsbInterface,
+        val epIn: UsbEndpoint,
+        val epOut: UsbEndpoint
+    ) : AutoCloseable {
+        override fun close() {
+            try { conn.releaseInterface(iface) } catch (_: Exception) {}
+            try { conn.close() } catch (_: Exception) {}
+        }
+    }
+
+    private fun openOdinChannel(): OdinChannel? {
+        val device = targetDevice ?: return null
+        val conn = usbManager.openDevice(device) ?: return null
+        for (i in 0 until device.interfaceCount) {
+            val iface = device.getInterface(i)
+            if (iface.interfaceClass == UsbConstants.USB_CLASS_CDC_DATA || iface.endpointCount >= 2) {
+                var tmpIn: UsbEndpoint? = null
+                var tmpOut: UsbEndpoint? = null
+                for (e in 0 until iface.endpointCount) {
+                    val ep = iface.getEndpoint(e)
+                    if (ep.type == UsbConstants.USB_ENDPOINT_XFER_BULK) {
+                        if (ep.direction == UsbConstants.USB_DIR_IN) tmpIn = ep else tmpOut = ep
+                    }
+                }
+                if (tmpIn != null && tmpOut != null && conn.claimInterface(iface, true)) {
+                    return OdinChannel(conn, iface, tmpIn, tmpOut)
+                }
+            }
+        }
+        conn.close()
+        return null
+    }
+
+    private fun sendCmd(ch: OdinChannel, cmd: Int, arg1: Int = 0, arg2: Int = 0): ByteArray? {
+        val pkt = ByteBuffer.allocate(1024).order(ByteOrder.LITTLE_ENDIAN)
+        pkt.putInt(cmd)
+        pkt.putInt(arg1)
+        pkt.putInt(arg2)
+        val out = pkt.array()
+        val sent = ch.conn.bulkTransfer(ch.epOut, out, out.size, 5000)
+        if (sent <= 0) return null
+        val resp = ByteArray(8)
+        val rec = ch.conn.bulkTransfer(ch.epIn, resp, resp.size, 5000)
+        return if (rec > 0) resp.copyOf(rec) else null
+    }
+
+    private fun runHandshake() {
+        openOdinChannel()?.use { ch ->
+            val req = "ODIN".toByteArray(StandardCharsets.US_ASCII)
+            ch.conn.bulkTransfer(ch.epOut, req, req.size, 3000)
+            val resp = ByteArray(4)
+            val rec = ch.conn.bulkTransfer(ch.epIn, resp, resp.size, 3000)
+            val txt = if (rec > 0) String(resp, 0, rec, StandardCharsets.US_ASCII) else "YOK"
+            log("Handshake: '$txt' ($rec byte)")
+        } ?: log("HATA: USB kanalı açılamadı.")
+    }
+
+    private fun readPit() {
+        log("--- PIT OKUMA BAŞLADI ---")
+        openOdinChannel()?.use { ch ->
+            // 1. ODIN -> LOKE
+            val req = "ODIN".toByteArray(StandardCharsets.US_ASCII)
+            ch.conn.bulkTransfer(ch.epOut, req, req.size, 3000)
+            val loke = ByteArray(4)
+            val lRec = ch.conn.bulkTransfer(ch.epIn, loke, loke.size, 3000)
+            val lStr = if (lRec > 0) String(loke, 0, lRec, StandardCharsets.US_ASCII) else ""
+            if (lStr != "LOKE") {
+                log("El sıkışma başarısız: '$lStr' (telefonu yeniden Download Mode'a al)")
                 return
             }
+            log("El sıkışma OK (LOKE)")
 
-            log("Arayüz sayısı: ${device.interfaceCount}, FD: ${conn.fileDescriptor}")
-            var dataIn: UsbEndpoint? = null
-            var dataOut: UsbEndpoint? = null
-            var chosenIfIdx = -1
+            // 2. Begin Session (0x64) -> arg1=0
+            val sessResp = sendCmd(ch, 0x64, 0)
+            if (sessResp == null || sessResp.size < 8) {
+                log("Begin Session yanıt vermedi.")
+                return
+            }
+            val sBuf = ByteBuffer.wrap(sessResp).order(ByteOrder.LITTLE_ENDIAN)
+            val sType = sBuf.int
+            val protoVer = sBuf.int
+            log("Oturum açıldı (tip=0x${sType.toString(16)}, proto=$protoVer)")
 
-            for (i in 0 until device.interfaceCount) {
-                val iface = device.getInterface(i)
-                log("IF#$i sınıf=${iface.interfaceClass} alt=${iface.alternateSetting} ep=${iface.endpointCount}")
-                if (iface.interfaceClass == UsbConstants.USB_CLASS_CDC_DATA || iface.endpointCount >= 2) {
-                    var tmpIn: UsbEndpoint? = null
-                    var tmpOut: UsbEndpoint? = null
-                    for (e in 0 until iface.endpointCount) {
-                        val ep = iface.getEndpoint(e)
-                        if (ep.type == UsbConstants.USB_ENDPOINT_XFER_BULK) {
-                            if (ep.direction == UsbConstants.USB_DIR_IN) tmpIn = ep
-                            else tmpOut = ep
+            // 3. Get PIT size (0x65, arg1=1 -> dump start)
+            val pitHdr = sendCmd(ch, 0x65, 1)
+            if (pitHdr == null || pitHdr.size < 8) {
+                log("PIT boyut cevabı alınamadı.")
+                return
+            }
+            val pitSize = ByteBuffer.wrap(pitHdr).order(ByteOrder.LITTLE_ENDIAN).getInt(4)
+            log("PIT toplam boyut: $pitSize byte")
+
+            // 4. PIT parçalarını oku (500 byte'lık bloklar halinde)
+            val pitData = ByteArray(pitSize)
+            var offset = 0
+            var chunkIdx = 0
+            while (offset < pitSize) {
+                val cmdBuf = ByteBuffer.allocate(1024).order(ByteOrder.LITTLE_ENDIAN)
+                cmdBuf.putInt(0x65)
+                cmdBuf.putInt(2) // dump part
+                cmdBuf.putInt(chunkIdx)
+                ch.conn.bulkTransfer(ch.epOut, cmdBuf.array(), 1024, 5000)
+
+                val tmp = ByteArray(500)
+                val r = ch.conn.bulkTransfer(ch.epIn, tmp, tmp.size, 5000)
+                if (r <= 0) {
+                    log("PIT parça #$chunkIdx okunamadı.")
+                    break
+                }
+                val copyLen = minOf(r, pitSize - offset)
+                System.arraycopy(tmp, 0, pitData, offset, copyLen)
+                offset += copyLen
+                chunkIdx++
+            }
+
+            // 5. PIT end (0x65, arg1=3) & parse
+            sendCmd(ch, 0x65, 3)
+
+            if (pitData.size >= 28) {
+                val pb = ByteBuffer.wrap(pitData).order(ByteOrder.LITTLE_ENDIAN)
+                val magic = pb.int
+                val count = pb.int
+                log("PIT magic=0x${magic.toString(16)}, bölüm sayısı=$count")
+                if (magic == 0x12349876 && count in 1..128) {
+                    for (i in 0 until count) {
+                        val base = 28 + i * 132
+                        if (base + 132 > pitData.size) break
+                        val id = ByteBuffer.wrap(pitData, base + 8, 4).order(ByteOrder.LITTLE_ENDIAN).int
+                        val partName = readCString(pitData, base + 36, 32)
+                        val fileName = readCString(pitData, base + 68, 32)
+                        if (partName.contains("REC", true) || partName.contains("BOOT", true) || partName.contains("SYS", true) || i < 10) {
+                            log("  [$id] $partName -> $fileName")
                         }
-                    }
-                    if (tmpIn != null && tmpOut != null) {
-                        dataIn = tmpIn
-                        dataOut = tmpOut
-                        chosenIfIdx = i
-                        break
                     }
                 }
             }
+            log("--- PIT OKUMA BİTTİ ---")
+        } ?: log("HATA: USB kanalı açılamadı.")
+    }
 
-            if (chosenIfIdx == -1 || dataIn == null || dataOut == null) {
-                log("HATA: Bulk IN/OUT endpoint bulunamadı (Download Mode'da olduğundan emin ol).")
-                return
-            }
-
-            val iface = device.getInterface(chosenIfIdx)
-            if (!conn.claimInterface(iface, true)) {
-                log("HATA: Arayüz claim edilemedi.")
-                return
-            }
-
-            val req = "ODIN".toByteArray(StandardCharsets.US_ASCII)
-            val sent = conn.bulkTransfer(dataOut, req, req.size, 3000)
-            log("ODIN gönderildi -> $sent byte")
-
-            val resp = ByteArray(4)
-            val rec = conn.bulkTransfer(dataIn, resp, resp.size, 3000)
-            val respStr = if (rec > 0) String(resp, 0, rec, StandardCharsets.US_ASCII) else "YOK"
-            log("Cevap alındı ($rec byte): '$respStr'")
-
-            if (respStr == "LOKE") {
-                log("BASARILI! Telefon Odin Download Mode protokolüne yanıt verdi.")
-            } else {
-                log("Not: Cihaz farklı bir PID/el sıkışma döndürdü. Çıktıyı kontrol et.")
-            }
-
-            conn.releaseInterface(iface)
-        } catch (e: Exception) {
-            log("TEST HATASI: ${e.javaClass.simpleName}: ${e.message}")
-        } finally {
-            conn?.close()
-        }
+    private fun readCString(data: ByteArray, start: Int, maxLen: Int): String {
+        var end = start
+        while (end < start + maxLen && end < data.size && data[end] != 0.toByte()) end++
+        return String(data, start, end - start, StandardCharsets.US_ASCII)
     }
 
     private fun getFileName(uri: Uri): String {
@@ -244,9 +320,7 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         super.onDestroy()
         if (receiverRegistered) {
-            try {
-                unregisterReceiver(usbReceiver)
-            } catch (_: Exception) {}
+            try { unregisterReceiver(usbReceiver) } catch (_: Exception) {}
         }
     }
 }

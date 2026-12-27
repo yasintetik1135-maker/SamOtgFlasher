@@ -9,7 +9,7 @@
     <TextView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="SamOtg TWRP Flasher (v1)"
+        android:text="SamOtg TWRP Flasher (v2)"
         android:textColor="#FFFFFF"
         android:textSize="22sp"
         android:textStyle="bold"
@@ -41,7 +41,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="horizontal"
-        android:layout_marginBottom="10dp">
+        android:layout_marginBottom="8dp">
 
         <Button
             android:id="@+id/btnScan"
@@ -60,13 +60,30 @@
             android:layout_marginStart="6dp"/>
     </LinearLayout>
 
-    <Button
-        android:id="@+id/btnDetect"
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="USB Handshake / Test (v1)"
-        android:enabled="false"
-        android:layout_marginBottom="12dp"/>
+        android:orientation="horizontal"
+        android:layout_marginBottom="12dp">
+
+        <Button
+            android:id="@+id/btnDetect"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Handshake"
+            android:enabled="false"
+            android:layout_marginEnd="6dp"/>
+
+        <Button
+            android:id="@+id/btnReadPit"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="PIT Oku"
+            android:enabled="false"
+            android:layout_marginStart="6dp"/>
+    </LinearLayout>
 
     <ScrollView
         android:id="@+id/scrollLog"
