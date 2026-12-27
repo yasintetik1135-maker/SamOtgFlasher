@@ -3,106 +3,258 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:padding="16dp"
+    android:padding="14dp"
     android:background="#121212">
 
     <TextView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="SamOtg TWRP Flasher (v3)"
+        android:text="SamOtg Toolkit (v4)"
         android:textColor="#FFFFFF"
-        android:textSize="22sp"
+        android:textSize="21sp"
         android:textStyle="bold"
         android:paddingBottom="10dp"/>
 
-    <TextView
-        android:id="@+id/tvDeviceStatus"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="Cihaz: Bağlı değil"
-        android:textColor="#FFB74D"
-        android:textSize="14sp"
-        android:padding="10dp"
-        android:background="#1E1E1E"
-        android:layout_marginBottom="8dp"/>
-
-    <TextView
-        android:id="@+id/tvFileStatus"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="Dosya: Seçilmedi (.img / .tar)"
-        android:textColor="#BDBDBD"
-        android:textSize="14sp"
-        android:padding="10dp"
-        android:background="#1E1E1E"
-        android:layout_marginBottom="10dp"/>
-
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="horizontal"
-        android:layout_marginBottom="8dp">
+        android:layout_marginBottom="10dp">
 
         <Button
-            android:id="@+id/btnScan"
+            android:id="@+id/tabTwrp"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:text="Cihaz Tara"
-            android:layout_marginEnd="6dp"/>
+            android:text="TWRP"
+            android:layout_marginEnd="4dp"/>
 
         <Button
-            android:id="@+id/btnSelectFile"
+            android:id="@+id/tabUsb"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:text="TWRP Seç"
-            android:layout_marginStart="6dp"/>
+            android:text="USB"
+            android:layout_marginStart="2dp"
+            android:layout_marginEnd="2dp"/>
+
+        <Button
+            android:id="@+id/tabSd"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="SD Kart"
+            android:layout_marginStart="4dp"/>
     </LinearLayout>
 
     <LinearLayout
+        android:id="@+id/layoutTwrp"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="horizontal"
-        android:layout_marginBottom="8dp">
+        android:orientation="vertical"
+        android:visibility="visible">
+
+        <TextView
+            android:id="@+id/tvDeviceStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Cihaz: Bağlı değil"
+            android:textColor="#FFB74D"
+            android:textSize="14sp"
+            android:padding="10dp"
+            android:background="#1E1E1E"
+            android:layout_marginBottom="8dp"/>
+
+        <TextView
+            android:id="@+id/tvFileStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Dosya: Seçilmedi (.img / .tar)"
+            android:textColor="#BDBDBD"
+            android:textSize="14sp"
+            android:padding="10dp"
+            android:background="#1E1E1E"
+            android:layout_marginBottom="8dp"/>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_marginBottom="6dp">
+            <Button
+                android:id="@+id/btnScan"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Cihaz Tara"
+                android:layout_marginEnd="4dp"/>
+            <Button
+                android:id="@+id/btnSelectFile"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="TWRP Seç"
+                android:layout_marginStart="4dp"/>
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_marginBottom="6dp">
+            <Button
+                android:id="@+id/btnReadPit"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="PIT Oku"
+                android:enabled="false"
+                android:layout_marginEnd="4dp"/>
+            <Button
+                android:id="@+id/btnReboot"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Yeniden Başlat"
+                android:enabled="false"
+                android:layout_marginStart="4dp"/>
+        </LinearLayout>
 
         <Button
-            android:id="@+id/btnReadPit"
-            android:layout_width="0dp"
+            android:id="@+id/btnFlash"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:text="PIT Oku"
+            android:text="RECOVERY (TWRP) FLAŞLA"
+            android:backgroundTint="#C62828"
+            android:textColor="#FFFFFF"
             android:enabled="false"
-            android:layout_marginEnd="6dp"/>
+            android:layout_marginBottom="6dp"/>
 
-        <Button
-            android:id="@+id/btnReboot"
-            android:layout_width="0dp"
+        <ProgressBar
+            android:id="@+id/progressBar"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:text="Yeniden Başlat"
-            android:enabled="false"
-            android:layout_marginStart="6dp"/>
+            android:max="100"
+            android:progress="0"
+            android:layout_marginBottom="8dp"/>
     </LinearLayout>
 
-    <Button
-        android:id="@+id/btnFlash"
+    <LinearLayout
+        android:id="@+id/layoutUsb"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="RECOVERY (TWRP) FLAŞLA"
-        android:backgroundTint="#C62828"
-        android:textColor="#FFFFFF"
-        android:enabled="false"
-        android:layout_marginBottom="8dp"/>
+        android:orientation="vertical"
+        android:visibility="gone">
 
-    <ProgressBar
-        android:id="@+id/progressBar"
-        style="?android:attr/progressBarStyleHorizontal"
+        <TextView
+            android:id="@+id/tvUsbInfo"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="USB Bellek: Algılanmadı"
+            android:textColor="#FFFFFF"
+            android:textSize="14sp"
+            android:padding="12dp"
+            android:background="#1E1E1E"
+            android:layout_marginBottom="8dp"/>
+
+        <ProgressBar
+            android:id="@+id/pbUsbUsage"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="12dp"
+            android:max="100"
+            android:progress="0"
+            android:layout_marginBottom="10dp"/>
+
+        <Spinner
+            android:id="@+id/spinnerUsbFs"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:background="#2A2A2A"
+            android:layout_marginBottom="8dp"/>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_marginBottom="8dp">
+            <Button
+                android:id="@+id/btnUsbRefresh"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Yenile"
+                android:layout_marginEnd="4dp"/>
+            <Button
+                android:id="@+id/btnUsbFormat"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Biçimlendir"
+                android:backgroundTint="#C62828"
+                android:textColor="#FFFFFF"
+                android:layout_marginStart="4dp"/>
+        </LinearLayout>
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/layoutSd"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:max="100"
-        android:progress="0"
-        android:layout_marginBottom="8dp"/>
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/tvSdInfo"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="SD Kart: Algılanmadı"
+            android:textColor="#FFFFFF"
+            android:textSize="14sp"
+            android:padding="12dp"
+            android:background="#1E1E1E"
+            android:layout_marginBottom="8dp"/>
+
+        <ProgressBar
+            android:id="@+id/pbSdUsage"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="12dp"
+            android:max="100"
+            android:progress="0"
+            android:layout_marginBottom="10dp"/>
+
+        <Spinner
+            android:id="@+id/spinnerSdFs"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:background="#2A2A2A"
+            android:layout_marginBottom="8dp"/>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_marginBottom="8dp">
+            <Button
+                android:id="@+id/btnSdRefresh"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Yenile"
+                android:layout_marginEnd="4dp"/>
+            <Button
+                android:id="@+id/btnSdFormat"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Biçimlendir"
+                android:backgroundTint="#C62828"
+                android:textColor="#FFFFFF"
+                android:layout_marginStart="4dp"/>
+        </LinearLayout>
+    </LinearLayout>
 
     <ScrollView
         android:id="@+id/scrollLog"
@@ -119,6 +271,6 @@
             android:fontFamily="monospace"
             android:textColor="#00E676"
             android:textSize="12sp"
-            android:text="Hazır. OTG ile hedef telefonu Download Mode'da bağlayın.\n"/>
+            android:text="Hazır. Sekmelerden işlem seçin.\n"/>
     </ScrollView>
 </LinearLayout>

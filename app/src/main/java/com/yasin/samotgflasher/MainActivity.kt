@@ -14,21 +14,36 @@ import android.hardware.usb.UsbManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.StatFs
+import android.os.storage.StorageManager
 import android.provider.OpenableColumns
+import android.provider.Settings
+import android.view.View
+import android.widget.ArrayAdapter
 import android.widget.Button
+import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
+import android.widget.Spinner
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
+import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var usbManager: UsbManager
+    private lateinit var storageManager: StorageManager
+
+    private lateinit var layoutTwrp: LinearLayout
+    private lateinit var layoutUsb: LinearLayout
+    private lateinit var layoutSd: LinearLayout
+
     private lateinit var tvDeviceStatus: TextView
     private lateinit var tvFileStatus: TextView
     private lateinit var tvLog: TextView
@@ -37,6 +52,14 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnFlash: Button
     private lateinit var btnReboot: Button
     private lateinit var progressBar: ProgressBar
+
+    private lateinit var tvUsbInfo: TextView
+    private lateinit var pbUsbUsage: ProgressBar
+    private lateinit var spinnerUsbFs: Spinner
+
+    private lateinit var tvSdInfo: TextView
+    private lateinit var pbSdUsage: ProgressBar
+    private lateinit var spinnerSdFs: Spinner
 
     private var targetDevice: UsbDevice? = null
     private var selectedFileUri: Uri? = null
@@ -91,6 +114,7 @@ class MainActivity : AppCompatActivity() {
                     tvDeviceStatus.text = "Cihaz: Bağlantı kesildi"
                     log("USB cihazı çıkarıldı.")
                     updateButtons()
+                    refreshStorageInfo()
                 }
             }
         }
@@ -99,6 +123,10 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+
+        layoutTwrp = findViewById(R.id.layoutTwrp)
+        layoutUsb = findViewById(R.id.layoutUsb)
+        layoutSd = findViewById(R.id.layoutSd)
 
         tvDeviceStatus = findViewById(R.id.tvDeviceStatus)
         tvFileStatus = findViewById(R.id.tvFileStatus)
@@ -109,8 +137,42 @@ class MainActivity : AppCompatActivity() {
         btnReboot = findViewById(R.id.btnReboot)
         progressBar = findViewById(R.id.progressBar)
 
+        tvUsbInfo = findViewById(R.id.tvUsbInfo)
+        pbUsbUsage = findViewById(R.id.pbUsbUsage)
+        spinnerUsbFs = findViewById(R.id.spinnerUsbFs)
+
+        tvSdInfo = findViewById(R.id.tvSdInfo)
+        pbSdUsage = findViewById(R.id.pbSdUsage)
+        spinnerSdFs = findViewById(R.id.spinnerSdFs)
+
+        val fsOptions = arrayOf("FAT32", "exFAT", "NTFS", "ext4")
+        val adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, fsOptions)
+        spinnerUsbFs.adapter = adapter
+        spinnerSdFs.adapter = adapter
+
+        findViewById<Button>(R.id.tabTwrp).setOnClickListener { switchTab(0) }
+        findViewById<Button>(R.id.tabUsb).setOnClickListener {
+            switchTab(1)
+            refreshStorageInfo()
+        }
+        findViewById<Button>(R.id.tabSd).setOnClickListener {
+            switchTab(2)
+            refreshStorageInfo()
+        }
+
+        findViewById<Button>(R.id.btnUsbRefresh).setOnClickListener { refreshStorageInfo() }
+        findViewById<Button>(R.id.btnSdRefresh).setOnClickListener { refreshStorageInfo() }
+        findViewById<Button>(R.id.btnUsbFormat).setOnClickListener {
+            showFormatDialog("USB Bellek", spinnerUsbFs.selectedItem.toString(), isUsb = true)
+        }
+        findViewById<Button>(R.id.btnSdFormat).setOnClickListener {
+            showFormatDialog("SD Kart", spinnerSdFs.selectedItem.toString(), isUsb = false)
+        }
+
         try {
             usbManager = getSystemService(Context.USB_SERVICE) as UsbManager
+            storageManager = getSystemService(Context.STORAGE_SERVICE) as StorageManager
+
             val filter = IntentFilter().apply {
                 addAction(ACTION_USB_PERMISSION)
                 addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
@@ -129,9 +191,112 @@ class MainActivity : AppCompatActivity() {
             btnFlash.setOnClickListener { confirmAndFlash() }
 
             scanDevices()
+            refreshStorageInfo()
         } catch (e: Exception) {
             log("BAŞLATMA HATASI: ${e.javaClass.simpleName}: ${e.message}")
         }
+    }
+
+    private fun switchTab(idx: Int) {
+        layoutTwrp.visibility = if (idx == 0) View.VISIBLE else View.GONE
+        layoutUsb.visibility = if (idx == 1) View.VISIBLE else View.GONE
+        layoutSd.visibility = if (idx == 2) View.VISIBLE else View.GONE
+    }
+
+    private fun formatBytes(bytes: Long): String {
+        val gb = bytes / (1024.0 * 1024.0 * 1024.0)
+        return if (gb >= 1.0) {
+            String.format(Locale.US, "%.2f GB", gb)
+        } else {
+            val mb = bytes / (1024.0 * 1024.0)
+            String.format(Locale.US, "%.1f MB", mb)
+        }
+    }
+
+    private fun refreshStorageInfo() {
+        var foundUsb = false
+        var foundSd = false
+
+        try {
+            val volumes = storageManager.storageVolumes
+            for (vol in volumes) {
+                if (vol.isPrimary) continue
+                val desc = vol.getDescription(this) ?: "Harici Depolama"
+                val dir: File? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    vol.directory
+                } else {
+                    null
+                }
+                val isUsb = desc.contains("USB", true) || desc.contains("OTG", true) ||
+                        (dir?.path?.contains("usb", true) == true)
+
+                if (dir != null && dir.exists()) {
+                    val stat = StatFs(dir.path)
+                    val total = stat.totalBytes
+                    val avail = stat.availableBytes
+                    val used = total - avail
+                    val pct = if (total > 0) ((used * 100L) / total).toInt() else 0
+                    val text = "$desc\nYol: ${dir.path}\nToplam: ${formatBytes(total)}\nKullanılan: ${formatBytes(used)} (%$pct)\nBoş: ${formatBytes(avail)}"
+
+                    if (isUsb) {
+                        foundUsb = true
+                        runOnUiThread {
+                            tvUsbInfo.text = text
+                            pbUsbUsage.progress = pct
+                        }
+                    } else {
+                        foundSd = true
+                        runOnUiThread {
+                            tvSdInfo.text = text
+                            pbSdUsage.progress = pct
+                        }
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            log("Depolama okuma hatası: ${e.message}")
+        }
+
+        runOnUiThread {
+            if (!foundUsb) {
+                val rawMass = usbManager.deviceList.values.any { d ->
+                    (0 until d.interfaceCount).any {
+                        d.getInterface(it).interfaceClass == UsbConstants.USB_CLASS_MASS_STORAGE
+                    }
+                }
+                tvUsbInfo.text = if (rawMass) {
+                    "USB Bellek: Ham OTG cihazı algılandı (bağlı/mount edilmemiş olabilir)"
+                } else {
+                    "USB Bellek: Algılanmadı"
+                }
+                pbUsbUsage.progress = 0
+            }
+            if (!foundSd) {
+                tvSdInfo.text = "SD Kart: Algılanmadı"
+                pbSdUsage.progress = 0
+            }
+        }
+    }
+
+    private fun showFormatDialog(label: String, fs: String, isUsb: Boolean) {
+        val msg = if (isUsb) {
+            "$label için $fs seçildi.\n\nNot: Rootsuz raw FAT32/exFAT motoru v4.1'de eklenecek. Şimdilik sistem depolama ayarlarını açabilir veya root/Shizuku üzerinden biçimlendirme için onaylayabilirsin."
+        } else {
+            "$label için $fs seçildi.\n\nTelefonun dahili SD yuvasına Android doğrudan yazmaya izin vermez. Sistem depolama ekranını açıp biçimlendirme yapabilirsin."
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle("$label Biçimlendir ($fs)")
+            .setMessage(msg)
+            .setPositiveButton("Depolama Ayarları") { _, _ ->
+                try {
+                    startActivity(Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS))
+                } catch (_: Exception) {
+                    log("Ayarlar ekranı açılamadı.")
+                }
+            }
+            .setNegativeButton("İptal", null)
+            .show()
     }
 
     private fun updateButtons() {
