@@ -748,14 +748,25 @@ class MainActivity : AppCompatActivity() {
                         java.util.Arrays.fill(padBuf, sendLen, packetSize, 0.toByte())
                     }
 
-                    val sent = ch.conn.bulkTransfer(ch.epOut, padBuf, sendLen, 15000)
-                    if (sent <= 0) {
-                        log("HATA: Veri gönderimi koptu (#$partIdx, sent=$sent).")
-                        return
+                    val usbChunk = 16384
+                    var off = 0
+                    while (off < sendLen) {
+                        val len = minOf(usbChunk, sendLen - off)
+                        val slice = padBuf.copyOfRange(off, off + len)
+                        val t0 = System.currentTimeMillis()
+                        val sent = ch.conn.bulkTransfer(ch.epOut, slice, len, 15000)
+                        val dt = System.currentTimeMillis() - t0
+                        if (sent != len) {
+                            log("HATA: Veri gönderimi koptu (#$partIdx off=$off sent=$sent/$len ${dt}ms).")
+                            return
+                        }
+                        off += sent
                     }
 
-                    val ack = ByteArray(8)
+                    val ack = ByteArray(64)
+                    val tAck = System.currentTimeMillis()
                     val rec = ch.conn.bulkTransfer(ch.epIn, ack, ack.size, 15000)
+                    val dtAck = System.currentTimeMillis() - tAck
                     if (rec <= 0) {
                         log("HATA: Parça onayı alınamadı (#$partIdx).")
                         return
