@@ -223,6 +223,8 @@ class MainActivity : AppCompatActivity() {
             findViewById<Button>(R.id.btnSelectFile).setOnClickListener { filePicker.launch(arrayOf("*/*")) }
             btnReadPit.setOnClickListener { Thread { readPit() }.start() }
             btnSavePit.setOnClickListener { saveCurrentPit() }
+            findViewById<Button>(R.id.btnAdbDownload).setOnClickListener { adbRebootTarget("download") }
+            findViewById<Button>(R.id.btnAdbRecovery).setOnClickListener { adbRebootTarget("recovery") }
             btnReboot.setOnClickListener { Thread { rebootDevice() }.start() }
             btnFlash.setOnClickListener { confirmAndFlash() }
 
@@ -1000,5 +1002,26 @@ class MainActivity : AppCompatActivity() {
         } catch (e: Exception) {
             log("TAR analiz hatası: ${e.message}")
         }
+    }
+
+    private fun adbRebootTarget(target: String) {
+        val dev = usbManager.deviceList.values.firstOrNull { AdbRebootHelper.findAdbInterface(it) != null }
+        if (dev == null) {
+            log("ADB cihazı bulunamadı. Hedefte Geliştirici Seçenekleri -> USB Hata Ayıklama açık olsun.")
+            return
+        }
+        if (!usbManager.hasPermission(dev)) {
+            val intent = PendingIntent.getBroadcast(
+                this, 0, Intent(ACTION_USB_PERMISSION),
+                PendingIntent.FLAG_IMMUTABLE
+            )
+            usbManager.requestPermission(dev, intent)
+            log("USB izni istendi. İzin verdikten sonra tekrar bas.")
+            return
+        }
+        Thread {
+            log("--- ADB REBOOT ($target) ---")
+            AdbRebootHelper.sendReboot(this, usbManager, dev, target) { msg -> log(msg) }
+        }.start()
     }
 }
