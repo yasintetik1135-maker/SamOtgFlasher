@@ -101,7 +101,11 @@ class MainActivity : AppCompatActivity() {
                     }
                     val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
                     if (granted && device != null) {
-                        onDeviceReady(device)
+                        if (device.vendorId == 0x04E8) {
+                            onDeviceReady(device)
+                        } else {
+                            readRawUsbInfo(device)
+                        }
                     } else {
                         log("USB izni reddedildi.")
                     }
@@ -264,10 +268,14 @@ class MainActivity : AppCompatActivity() {
                         d.getInterface(it).interfaceClass == UsbConstants.USB_CLASS_MASS_STORAGE
                     }
                 }
-                tvUsbInfo.text = if (rawMass) {
-                    "USB Bellek: Ham OTG cihazı algılandı (bağlı/mount edilmemiş olabilir)"
+                val massDev = usbManager.deviceList.values.firstOrNull { d ->
+                    UsbScsiHelper.findMassStorageInterface(d) != null
+                }
+                if (massDev != null) {
+                    tvUsbInfo.text = "USB Bellek: Ham OTG algılandı (VID:0x${massDev.vendorId.toString(16)} PID:0x${massDev.productId.toString(16)})\nSCSI bilgisi okunuyor..."
+                    requestOrReadRawUsb(massDev)
                 } else {
-                    "USB Bellek: Algılanmadı"
+                    tvUsbInfo.text = "USB Bellek: Algılanmadı"
                 }
                 pbUsbUsage.progress = 0
             }
@@ -696,5 +704,57 @@ class MainActivity : AppCompatActivity() {
         if (receiverRegistered) {
             try { unregisterReceiver(usbReceiver) } catch (_: Exception) {}
         }
+    }
+
+    private fun requestOrReadRawUsb(device: UsbDevice) {
+        if (usbManager.hasPermission(device)) {
+            readRawUsbInfo(device)
+        } else {
+            val permIntent = Intent(ACTION_USB_PERMISSION).apply { setPackage(packageName) }
+            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            } else {
+                PendingIntent.FLAG_UPDATE_CURRENT
+            }
+            usbManager.requestPermission(device, PendingIntent.getBroadcast(this, 1, permIntent, flags))
+        }
+    }
+
+    private fun readRawUsbInfo(device: UsbDevice) {
+        Thread {
+            val triple = UsbScsiHelper.findMassStorageInterface(device)
+            if (triple == null) {
+                runOnUiThread { tvUsbInfo.text = "USB Bellek: Mass Storage arayüzü bulunamadı." }
+                return@Thread
+            }
+            val (iface, epIn, epOut) = triple
+            val conn = usbManager.openDevice(device)
+            if (conn == null) {
+                runOnUiThread { tvUsbInfo.text = "USB Bellek: Cihaz açılamadı." }
+                return@Thread
+            }
+            try {
+                if (!conn.claimInterface(iface, true)) {
+                    runOnUiThread { tvUsbInfo.text = "USB Bellek: Arayüz claim edilemedi (Android sistemce kilitli olabilir)." }
+                    return@Thread
+                }
+                val info = UsbScsiHelper.readDiskInfo(conn, epOut, epIn)
+                conn.releaseInterface(iface)
+                if (info != null) {
+                    val text = "USB Bellek (RAW SCSI)\nModel: ${info.vendor} ${info.product}\nToplam: ${formatBytes(info.totalBytes)}\nSektör: ${info.blockSize} byte (${info.totalBlocks} blok)"
+                    runOnUiThread {
+                        tvUsbInfo.text = text
+                        pbUsbUsage.progress = 0
+                    }
+                    log("SCSI OK: ${info.vendor} ${info.product} - ${formatBytes(info.totalBytes)}")
+                } else {
+                    runOnUiThread { tvUsbInfo.text = "USB Bellek: SCSI yanıt vermedi (INQUIRY/READ CAPACITY)." }
+                }
+            } catch (e: Exception) {
+                log("SCSI HATASI: ${e.message}")
+            } finally {
+                conn.close()
+            }
+        }.start()
     }
 }
