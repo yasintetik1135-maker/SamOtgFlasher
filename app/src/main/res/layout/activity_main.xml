@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:padding="16dp"
+    android:background="#121212">
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="SamOtg TWRP Flasher (v1)"
+        android:textColor="#FFFFFF"
+        android:textSize="22sp"
+        android:textStyle="bold"
+        android:paddingBottom="12dp"/>
+
+    <TextView
+        android:id="@+id/tvDeviceStatus"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Cihaz: Bağlı değil"
+        android:textColor="#FFB74D"
+        android:textSize="15sp"
+        android:padding="10dp"
+        android:background="#1E1E1E"
+        android:layout_marginBottom="10dp"/>
+
+    <TextView
+        android:id="@+id/tvFileStatus"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Dosya: Seçilmedi (.img / .tar)"
+        android:textColor="#BDBDBD"
+        android:textSize="14sp"
+        android:padding="10dp"
+        android:background="#1E1E1E"
+        android:layout_marginBottom="12dp"/>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:layout_marginBottom="10dp">
+
+        <Button
+            android:id="@+id/btnScan"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Cihaz Tara"
+            android:layout_marginEnd="6dp"/>
+
+        <Button
+            android:id="@+id/btnSelectFile"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Dosya Seç"
+            android:layout_marginStart="6dp"/>
+    </LinearLayout>
+
+    <Button
+        android:id="@+id/btnDetect"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="USB Handshake / Test (v1)"
+        android:enabled="false"
+        android:layout_marginBottom="12dp"/>
+
+    <ScrollView
+        android:id="@+id/scrollLog"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:background="#000000"
+        android:padding="10dp">
+
+        <TextView
+            android:id="@+id/tvLog"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:fontFamily="monospace"
+            android:textColor="#00E676"
+            android:textSize="12sp"
+            android:text="Hazır. OTG ile hedef telefonu Download Mode'da bağlayın.\n"/>
+    </ScrollView>
+</LinearLayout>
