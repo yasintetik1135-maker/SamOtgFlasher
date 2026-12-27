@@ -754,8 +754,8 @@ class MainActivity : AppCompatActivity() {
 
                     val usbChunk = 16384
                     var off = 0
-                    while (off < sendLen) {
-                        val len = minOf(usbChunk, sendLen - off)
+                    while (off < packetSize) {
+                        val len = minOf(usbChunk, packetSize - off)
                         val slice = padBuf.copyOfRange(off, off + len)
                         val t0 = System.currentTimeMillis()
                         val sent = ch.conn.bulkTransfer(ch.epOut, slice, len, 15000)
