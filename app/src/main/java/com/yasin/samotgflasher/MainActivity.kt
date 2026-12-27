@@ -67,6 +67,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var spinnerSdFs: Spinner
 
     private var targetDevice: UsbDevice? = null
+    private var activeChannel: OdinChannel? = null
     private var selectedFileUri: Uri? = null
     private var selectedFileName: String = ""
     private var receiverRegistered = false
@@ -128,6 +129,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 UsbManager.ACTION_USB_DEVICE_DETACHED -> {
+                    closeActiveChannel()
                     targetDevice = null
                     handshakeDone = false
                     sessionOpen = false
@@ -455,6 +457,21 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    
+    private fun getOrOpenChannel(): OdinChannel? {
+        activeChannel?.let { return it }
+        val ch = openOdinChannel() ?: return null
+        activeChannel = ch
+        return ch
+    }
+
+    private fun closeActiveChannel() {
+        try { activeChannel?.close() } catch (_: Exception) {}
+        activeChannel = null
+        handshakeDone = false
+        sessionOpen = false
+    }
+
     private fun openOdinChannel(): OdinChannel? {
         val device = targetDevice ?: return null
         val conn = usbManager.openDevice(device) ?: return null
@@ -606,9 +623,12 @@ class MainActivity : AppCompatActivity() {
         updateButtons()
         try {
             log("--- PIT OKUMA ---")
-            openOdinChannel()?.use { ch ->
-                handshakeDone = false
-                sessionOpen = false
+            val ch = getOrOpenChannel()
+            if (ch == null) {
+                log("HATA: USB kanalı açılamadı.")
+                return
+            }
+            run {
                 if (!ensureSession(ch)) return
                 if (readPitInternal(ch)) {
                     log("PIT hazır. Artık TWRP seçip flaşlayabilirsin.")
@@ -617,8 +637,6 @@ class MainActivity : AppCompatActivity() {
                 }
             } ?: log("HATA: USB kanalı açılamadı.")
         } finally {
-            handshakeDone = false
-            sessionOpen = false
             isBusy = false
             updateButtons()
         }
@@ -762,7 +780,7 @@ class MainActivity : AppCompatActivity() {
                 } else {
                     log("Şimdi 'Yeniden Başlat' butonuna basabilirsin.")
                 }
-            } ?: log("HATA: USB kanalı açılamadı.")
+            }
         } catch (e: Exception) {
             log("FLAŞLAMA HATASI: ${e.javaClass.simpleName}: ${e.message}")
         } finally {
@@ -776,13 +794,15 @@ class MainActivity : AppCompatActivity() {
         isBusy = true
         updateButtons()
         try {
-            openOdinChannel()?.use { ch ->
-                sendCmd(ch, 0x67, 0)
-                sendCmd(ch, 0x67, 1)
-                sessionOpen = false
-                handshakeDone = false
-                log("Yeniden başlatma komutu gönderildi.")
-            } ?: log("HATA: USB kanalı açılamadı.")
+            val ch = getOrOpenChannel()
+            if (ch == null) {
+                log("HATA: USB kanalı açılamadı.")
+                return
+            }
+            sendCmd(ch, 0x67, 0)
+            sendCmd(ch, 0x67, 1)
+            closeActiveChannel()
+            log("Yeniden başlatma komutu gönderildi.")
         } finally {
             isBusy = false
             updateButtons()
@@ -815,6 +835,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        closeActiveChannel()
         if (receiverRegistered) {
             try { unregisterReceiver(usbReceiver) } catch (_: Exception) {}
         }
