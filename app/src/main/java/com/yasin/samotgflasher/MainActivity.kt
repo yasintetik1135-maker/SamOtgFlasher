@@ -516,10 +516,12 @@ class MainActivity : AppCompatActivity() {
             log("USB OUT hatası cmd=0x${cmd.toString(16)} arg1=$arg1 sent=$sent fd=${ch.conn.fileDescriptor} ep=0x${ch.epOut.address.toString(16)} ${dt}ms")
             return null
         }
-        val resp = ByteArray(8)
+        val resp = ByteArray(64)
+        val ti = System.currentTimeMillis()
         val rec = ch.conn.bulkTransfer(ch.epIn, resp, resp.size, 8000)
+        val dti = System.currentTimeMillis() - ti
         if (rec <= 0) {
-            log("USB IN hatası cmd=0x${cmd.toString(16)} arg1=$arg1 rec=$rec")
+            log("USB IN hatası cmd=0x${cmd.toString(16)} arg1=$arg1 rec=$rec ${dti}ms")
             return null
         }
         return resp.copyOf(rec)
@@ -693,8 +695,6 @@ class MainActivity : AppCompatActivity() {
 
                 // Arayuzu tazele, epOut/epIn stall temizle ve artik veriyi bosalt
                 ch.conn.claimInterface(ch.iface, true)
-                ch.conn.controlTransfer(0x02, 0x01, 0, ch.epOut.address, null, 0, 1000)
-                ch.conn.controlTransfer(0x02, 0x01, 0, ch.epIn.address, null, 0, 1000)
                 val drain = ByteArray(512)
                 var drained = 0
                 while (ch.conn.bulkTransfer(ch.epIn, drain, drain.size, 150) > 0 && drained < 4096) {
