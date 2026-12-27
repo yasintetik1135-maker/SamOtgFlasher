@@ -21,6 +21,7 @@ import android.provider.Settings
 import android.view.View
 import android.widget.ArrayAdapter
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
@@ -51,6 +52,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnReadPit: Button
     private lateinit var btnFlash: Button
     private lateinit var btnReboot: Button
+    private lateinit var btnSavePit: Button
+    private lateinit var spinnerPartition: Spinner
+    private lateinit var cbAutoReboot: CheckBox
     private lateinit var progressBar: ProgressBar
 
     private lateinit var tvUsbInfo: TextView
@@ -77,6 +81,9 @@ class MainActivity : AppCompatActivity() {
     )
 
     private var recoveryEntry: PitEntry? = null
+    private var pitEntries = mutableListOf<PitEntry>()
+    private var rawPitBytes: ByteArray? = null
+    private var cachedTarEntry: OdinUtils.TarEntryInfo? = null
     private var lastRawUsbName: String? = null
     private var lastRawUsbText: String? = null
     private val ACTION_USB_PERMISSION = "com.yasin.samotgflasher.USB_PERMISSION"
@@ -85,9 +92,14 @@ class MainActivity : AppCompatActivity() {
         if (uri != null) {
             selectedFileUri = uri
             selectedFileName = getFileName(uri)
+            cachedTarEntry = null
             tvFileStatus.text = "Dosya: $selectedFileName"
             log("Seçilen dosya: $selectedFileName")
             updateButtons()
+            val lower = selectedFileName.lowercase()
+            if (lower.endsWith(".tar") || lower.endsWith(".tar.md5")) {
+                Thread { inspectTarFile(uri, lower.endsWith(".tar.md5")) }.start()
+            }
         }
     }
 
@@ -143,6 +155,9 @@ class MainActivity : AppCompatActivity() {
         btnReadPit = findViewById(R.id.btnReadPit)
         btnFlash = findViewById(R.id.btnFlash)
         btnReboot = findViewById(R.id.btnReboot)
+        btnSavePit = findViewById(R.id.btnSavePit)
+        spinnerPartition = findViewById(R.id.spinnerPartition)
+        cbAutoReboot = findViewById(R.id.cbAutoReboot)
         progressBar = findViewById(R.id.progressBar)
 
         tvUsbInfo = findViewById(R.id.tvUsbInfo)
@@ -202,6 +217,7 @@ class MainActivity : AppCompatActivity() {
             findViewById<Button>(R.id.btnScan).setOnClickListener { scanDevices() }
             findViewById<Button>(R.id.btnSelectFile).setOnClickListener { filePicker.launch(arrayOf("*/*")) }
             btnReadPit.setOnClickListener { Thread { readPit() }.start() }
+            btnSavePit.setOnClickListener { saveCurrentPit() }
             btnReboot.setOnClickListener { Thread { rebootDevice() }.start() }
             btnFlash.setOnClickListener { confirmAndFlash() }
 
@@ -339,6 +355,7 @@ class MainActivity : AppCompatActivity() {
         runOnUiThread {
             val connected = targetDevice != null
             btnReadPit.isEnabled = connected && !isBusy
+            btnSavePit.isEnabled = (rawPitBytes != null) && !isBusy
             btnReboot.isEnabled = connected && sessionOpen && !isBusy
             btnFlash.isEnabled = connected && selectedFileUri != null && !isBusy
         }
@@ -393,11 +410,13 @@ class MainActivity : AppCompatActivity() {
     private fun confirmAndFlash() {
         val uri = selectedFileUri ?: return
         val name = selectedFileName.ifBlank { uri.lastPathSegment ?: "recovery.img" }
-        val targetInfo = recoveryEntry?.let { "[${it.identifier}] ${it.partitionName}" } ?: "RECOVERY (PIT'ten okunacak)"
+        val selEntry = getSelectedPartition()
+        val tarPart = cachedTarEntry?.name ?: selectedFileName
+        val targetInfo = selEntry?.let { "[${it.identifier}] ${it.partitionName}" } ?: "RECOVERY (PIT'ten okunacak)"
 
         AlertDialog.Builder(this)
             .setTitle("Flaşlamayı Onayla")
-            .setMessage("Dosya: $name\nHedef: $targetInfo\n\nBu dosyanın bağlı telefonun modeline uygun olduğundan emin ol. Kabloyu işlem bitene kadar çıkarma.")
+            .setMessage("Dosya: $tarPart\nHedef: $targetInfo\n\nBu dosyanın bağlı telefonun modeline uygun olduğundan emin ol. Kabloyu işlem bitene kadar çıkarma.")
             .setPositiveButton("Flaşla") { _, _ ->
                 Thread { flashRecovery(uri) }.start()
             }
@@ -517,11 +536,13 @@ class MainActivity : AppCompatActivity() {
         }
         sendCmd(ch, 0x65, 3)
 
+        rawPitBytes = pitData
         if (pitData.size >= 28) {
             val pb = ByteBuffer.wrap(pitData).order(ByteOrder.LITTLE_ENDIAN)
             val magic = pb.int
             val count = pb.int
             if (magic == 0x12349876 && count in 1..128) {
+                pitEntries.clear()
                 recoveryEntry = null
                 for (i in 0 until count) {
                     val base = 28 + i * 132
@@ -530,12 +551,25 @@ class MainActivity : AppCompatActivity() {
                     val id = ByteBuffer.wrap(pitData, base + 8, 4).order(ByteOrder.LITTLE_ENDIAN).int
                     val partName = readCString(pitData, base + 36, 32)
                     val fileName = readCString(pitData, base + 68, 32)
-                    if (partName.equals("RECOVERY", true)) {
-                        recoveryEntry = PitEntry(devType, id, partName, fileName)
-                        log("RECOVERY bulundu: [$id] devType=$devType -> $fileName")
+                    if (partName.isNotBlank()) {
+                        val entry = PitEntry(devType, id, partName, fileName)
+                        pitEntries.add(entry)
+                        if (partName.equals("RECOVERY", true)) {
+                            recoveryEntry = entry
+                            log("RECOVERY bulundu: [$id] devType=$devType -> $fileName")
+                        }
                     }
                 }
-                return recoveryEntry != null
+                runOnUiThread {
+                    val labels = pitEntries.map { "[${it.identifier}] ${it.partitionName}" }
+                    val adp = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, labels)
+                    spinnerPartition.adapter = adp
+                    val recIdx = pitEntries.indexOfFirst { it.partitionName.equals("RECOVERY", true) }
+                    if (recIdx >= 0) spinnerPartition.setSelection(recIdx)
+                    btnSavePit.isEnabled = true
+                }
+                log("Toplam ${pitEntries.size} bölüm listelendi.")
+                return pitEntries.isNotEmpty()
             }
         }
         return false
@@ -566,23 +600,16 @@ class MainActivity : AppCompatActivity() {
         if (!lower.endsWith(".tar") && !lower.endsWith(".tar.md5")) {
             return raw
         }
-        var pos = 0
-        while (pos + 512 <= raw.size) {
-            val header = raw.copyOfRange(pos, pos + 512)
-            if (header.all { it == 0.toByte() }) break
-            val name = readCString(header, 0, 100)
-            val sizeOct = readCString(header, 124, 12).trim()
-            val size = sizeOct.toIntOrNull(8) ?: 0
-            pos += 512
-            if (name.lowercase().endsWith("recovery.img") && pos + size <= raw.size) {
-                log("TAR içinden ayıklandı: $name ($size byte)")
-                return raw.copyOfRange(pos, pos + size)
-            }
-            val blocks = (size + 511) / 512
-            pos += blocks * 512
+        val entries = OdinUtils.listTarEntries(raw)
+        val target = cachedTarEntry?.let { sel -> entries.firstOrNull { it.name == sel.name } }
+            ?: entries.firstOrNull { it.name.lowercase().endsWith("recovery.img") }
+            ?: entries.firstOrNull()
+        if (target == null) {
+            log("HATA: TAR içinde flashlanabilir dosya bulunamadı.")
+            return null
         }
-        log("HATA: TAR dosyası içinde recovery.img bulunamadı.")
-        return null
+        log("TAR içinden ayıklandı: ${target.name} (${target.size} byte)")
+        return raw.copyOfRange(target.offset, target.offset + target.size)
     }
 
     private fun flashRecovery(uri: Uri) {
@@ -598,7 +625,7 @@ class MainActivity : AppCompatActivity() {
 
             openOdinChannel()?.use { ch ->
                 if (!ensureSession(ch)) return
-                val entry = recoveryEntry ?: run {
+                val entry = getSelectedPartition() ?: run {
                     if (!readPitInternal(ch)) {
                         log("HATA: RECOVERY bölüm bilgisi alınamadı.")
                         return
@@ -675,8 +702,16 @@ class MainActivity : AppCompatActivity() {
                     return
                 }
 
-                log("BAŞARILI! RECOVERY bölümüne yazıldı.")
-                log("Şimdi 'Yeniden Başlat' butonuna basabilirsin (TWRP için Ses Açma + Güç tuşunu hazır tut).")
+                log("BAŞARILI! ${entry.partitionName} bölümüne yazıldı.")
+                if (cbAutoReboot.isChecked) {
+                    sendCmd(ch, 0x67, 0)
+                    sendCmd(ch, 0x67, 1)
+                    sessionOpen = false
+                    handshakeDone = false
+                    log("Auto-Reboot gönderildi.")
+                } else {
+                    log("Şimdi 'Yeniden Başlat' butonuna basabilirsin.")
+                }
             } ?: log("HATA: USB kanalı açılamadı.")
         } catch (e: Exception) {
             log("FLAŞLAMA HATASI: ${e.javaClass.simpleName}: ${e.message}")
@@ -820,5 +855,59 @@ class MainActivity : AppCompatActivity() {
                 conn.close()
             }
         }.start()
+    }
+
+    private fun getSelectedPartition(): PitEntry? {
+        val pos = if (::spinnerPartition.isInitialized) spinnerPartition.selectedItemPosition else -1
+        return if (pos in pitEntries.indices) pitEntries[pos] else recoveryEntry
+    }
+
+    private fun saveCurrentPit() {
+        val bytes = rawPitBytes
+        if (bytes == null) {
+            log("Önce 'PIT Oku' yapmalısın.")
+            return
+        }
+        val name = "samotg_backup_${System.currentTimeMillis()}.pit"
+        val saved = OdinUtils.savePitToDownloads(this, bytes, name)
+        if (saved != null) {
+            log("PIT yedeği kaydedildi: $saved (${bytes.size} byte)")
+        } else {
+            log("HATA: PIT yedeği kaydedilemedi.")
+        }
+    }
+
+    private fun inspectTarFile(uri: Uri, checkMd5: Boolean) {
+        try {
+            val raw = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return
+            if (checkMd5) {
+                val (ok, msg) = OdinUtils.verifyTarMd5(raw)
+                log(msg)
+            }
+            val entries = OdinUtils.listTarEntries(raw)
+            if (entries.isEmpty()) {
+                log("TAR içinde dosya bulunamadı.")
+                return
+            }
+            if (entries.size == 1) {
+                cachedTarEntry = entries[0]
+                log("TAR içeriği: ${entries[0].name} (${entries[0].size / 1024} KB)")
+                return
+            }
+            val names = entries.map { "${it.name} (${it.size / 1024} KB)" }.toTypedArray()
+            runOnUiThread {
+                AlertDialog.Builder(this)
+                    .setTitle("TAR İçinden Dosya Seç")
+                    .setItems(names) { _, which ->
+                        cachedTarEntry = entries[which]
+                        tvFileStatus.text = "TAR: ${entries[which].name}"
+                        log("Seçilen TAR dosyası: ${entries[which].name}")
+                    }
+                    .setNegativeButton("İptal", null)
+                    .show()
+            }
+        } catch (e: Exception) {
+            log("TAR analiz hatası: ${e.message}")
+        }
     }
 }

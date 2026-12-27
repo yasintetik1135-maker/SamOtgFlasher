@@ -9,7 +9,7 @@
     <TextView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="SamOtg Toolkit (v4)"
+        android:text="SamOtg Toolkit (v5)"
         android:textColor="#FFFFFF"
         android:textSize="21sp"
         android:textStyle="bold"
@@ -120,11 +120,42 @@
                 android:layout_marginStart="4dp"/>
         </LinearLayout>
 
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_marginBottom="6dp">
+
+            <Spinner
+                android:id="@+id/spinnerPartition"
+                android:layout_width="0dp"
+                android:layout_height="42dp"
+                android:layout_weight="1"
+                android:background="#2A2A2A"
+                android:layout_marginEnd="6dp"/>
+
+            <Button
+                android:id="@+id/btnSavePit"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="PIT Kaydet"
+                android:enabled="false"/>
+        </LinearLayout>
+
+        <CheckBox
+            android:id="@+id/cbAutoReboot"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Flaş sonrası otomatik yeniden başlat"
+            android:textColor="#BDBDBD"
+            android:checked="false"
+            android:layout_marginBottom="6dp"/>
+
         <Button
             android:id="@+id/btnFlash"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="RECOVERY (TWRP) FLAŞLA"
+            android:text="SEÇİLİ BÖLÜMÜ FLAŞLA"
             android:backgroundTint="#C62828"
             android:textColor="#FFFFFF"
             android:enabled="false"
