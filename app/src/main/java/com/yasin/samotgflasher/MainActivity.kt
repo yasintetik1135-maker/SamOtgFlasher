@@ -490,10 +490,17 @@ class MainActivity : AppCompatActivity() {
         pkt.putInt(arg7)
         val out = pkt.array()
         val sent = ch.conn.bulkTransfer(ch.epOut, out, out.size, 8000)
-        if (sent <= 0) return null
+        if (sent <= 0) {
+            log("USB OUT hatası cmd=0x${cmd.toString(16)} arg1=$arg1 sent=$sent")
+            return null
+        }
         val resp = ByteArray(8)
         val rec = ch.conn.bulkTransfer(ch.epIn, resp, resp.size, 8000)
-        return if (rec > 0) resp.copyOf(rec) else null
+        if (rec <= 0) {
+            log("USB IN hatası cmd=0x${cmd.toString(16)} arg1=$arg1 rec=$rec")
+            return null
+        }
+        return resp.copyOf(rec)
     }
 
     private fun ensureSession(ch: OdinChannel): Boolean {
@@ -600,6 +607,8 @@ class MainActivity : AppCompatActivity() {
         try {
             log("--- PIT OKUMA ---")
             openOdinChannel()?.use { ch ->
+                handshakeDone = false
+                sessionOpen = false
                 if (!ensureSession(ch)) return
                 if (readPitInternal(ch)) {
                     log("PIT hazır. Artık TWRP seçip flaşlayabilirsin.")
@@ -608,6 +617,8 @@ class MainActivity : AppCompatActivity() {
                 }
             } ?: log("HATA: USB kanalı açılamadı.")
         } finally {
+            handshakeDone = false
+            sessionOpen = false
             isBusy = false
             updateButtons()
         }
