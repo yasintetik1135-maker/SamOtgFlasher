@@ -77,6 +77,8 @@ class MainActivity : AppCompatActivity() {
     )
 
     private var recoveryEntry: PitEntry? = null
+    private var lastRawUsbName: String? = null
+    private var lastRawUsbText: String? = null
     private val ACTION_USB_PERMISSION = "com.yasin.samotgflasher.USB_PERMISSION"
 
     private val filePicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -115,6 +117,8 @@ class MainActivity : AppCompatActivity() {
                     handshakeDone = false
                     sessionOpen = false
                     recoveryEntry = null
+                    lastRawUsbName = null
+                    lastRawUsbText = null
                     tvDeviceStatus.text = "Cihaz: Bağlantı kesildi"
                     log("USB cihazı çıkarıldı.")
                     updateButtons()
@@ -272,8 +276,11 @@ class MainActivity : AppCompatActivity() {
                     UsbScsiHelper.findMassStorageInterface(d) != null
                 }
                 if (massDev != null) {
-                    tvUsbInfo.text = "USB Bellek: Ham OTG algılandı (VID:0x${massDev.vendorId.toString(16)} PID:0x${massDev.productId.toString(16)})\nSCSI bilgisi okunuyor..."
-                    requestOrReadRawUsb(massDev)
+                    if (lastRawUsbName == massDev.deviceName && lastRawUsbText != null) {
+                        tvUsbInfo.text = lastRawUsbText
+                    } else {
+                        tvUsbInfo.text = "USB Bellek: Algılandı (VID:0x${massDev.vendorId.toString(16)} PID:0x${massDev.productId.toString(16)})\nBiçimlendirme için hazır."
+                    }
                 } else {
                     tvUsbInfo.text = "USB Bellek: Algılanmadı"
                 }
@@ -756,6 +763,8 @@ class MainActivity : AppCompatActivity() {
                 conn.releaseInterface(iface)
                 if (info != null) {
                     val text = "USB Bellek (RAW SCSI)\nModel: ${info.vendor} ${info.product}\nToplam: ${formatBytes(info.totalBytes)}\nSektör: ${info.blockSize} byte (${info.totalBlocks} blok)"
+                    lastRawUsbName = device.deviceName
+                    lastRawUsbText = text
                     runOnUiThread {
                         tvUsbInfo.text = text
                         pbUsbUsage.progress = 0
