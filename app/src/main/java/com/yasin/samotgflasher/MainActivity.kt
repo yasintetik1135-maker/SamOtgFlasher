@@ -22,7 +22,6 @@ import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
-import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
@@ -55,7 +54,6 @@ class MainActivity : AppCompatActivity() {
     )
 
     private var recoveryEntry: PitEntry? = null
-
     private val ACTION_USB_PERMISSION = "com.yasin.samotgflasher.USB_PERMISSION"
 
     private val filePicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -367,7 +365,6 @@ class MainActivity : AppCompatActivity() {
         if (!lower.endsWith(".tar") && !lower.endsWith(".tar.md5")) {
             return raw
         }
-        // Basit TAR ayrıştırıcı: recovery.img girişini bul
         var pos = 0
         while (pos + 512 <= raw.size) {
             val header = raw.copyOfRange(pos, pos + 512)
@@ -408,7 +405,6 @@ class MainActivity : AppCompatActivity() {
                     recoveryEntry!!
                 }
 
-                // Paket boyutu: 128 KB (Odin v2/v3 standart)
                 val packetSize = 131072
                 sendCmd(ch, 0x64, 5, packetSize)
                 sendCmd(ch, 0x64, 2, totalSize)
@@ -462,17 +458,16 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
 
-                // Flash Part End -> RECOVERY bölümüne yazmayı onayla
                 val endResp = sendCmd(
                     ch,
                     0x66,
                     3,
-                    0,                  // destination: AP (0)
-                    totalSize,          // sequenceByteCount
-                    0,                  // unknown1
-                    entry.deviceType,   // deviceType
-                    entry.identifier,   // partitionId (24)
-                    1                   // endOfFile = 1
+                    0,
+                    totalSize,
+                    0,
+                    entry.deviceType,
+                    entry.identifier,
+                    1
                 )
                 if (endResp == null) {
                     log("HATA: Flash bitiş onayı alınamadı (0x66/3).")
@@ -495,8 +490,8 @@ class MainActivity : AppCompatActivity() {
         updateButtons()
         try {
             openOdinChannel()?.use { ch ->
-                sendCmd(ch, 0x67, 0) // End session
-                sendCmd(ch, 0x67, 1) // Reboot
+                sendCmd(ch, 0x67, 0)
+                sendCmd(ch, 0x67, 1)
                 sessionOpen = false
                 handshakeDone = false
                 log("Yeniden başlatma komutu gönderildi.")
