@@ -37,6 +37,7 @@ class MainActivity : AppCompatActivity() {
     private var targetDevice: UsbDevice? = null
     private var selectedFileUri: Uri? = null
     private var receiverRegistered = false
+    private var handshakeDone = false
 
     private val ACTION_USB_PERMISSION = "com.yasin.samotgflasher.USB_PERMISSION"
 
@@ -68,6 +69,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 UsbManager.ACTION_USB_DEVICE_DETACHED -> {
                     targetDevice = null
+                    handshakeDone = false
                     btnDetect.isEnabled = false
                     btnReadPit.isEnabled = false
                     tvDeviceStatus.text = "Cihaz: Bağlantı kesildi"
@@ -113,6 +115,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun onDeviceReady(device: UsbDevice) {
+        if (targetDevice?.deviceName != device.deviceName) {
+            handshakeDone = false
+        }
         targetDevice = device
         tvDeviceStatus.text = "Cihaz: Samsung Bağlı (VID:0x${device.vendorId.toString(16)} PID:0x${device.productId.toString(16)})"
         btnDetect.isEnabled = true
@@ -124,6 +129,7 @@ class MainActivity : AppCompatActivity() {
         try {
             val list = usbManager.deviceList.values
             if (list.isEmpty()) {
+                handshakeDone = false
                 tvDeviceStatus.text = "Cihaz: Bağlı değil"
                 btnDetect.isEnabled = false
                 btnReadPit.isEnabled = false
@@ -201,11 +207,16 @@ class MainActivity : AppCompatActivity() {
 
     private fun runHandshake() {
         openOdinChannel()?.use { ch ->
+            if (handshakeDone) {
+                log("Handshake zaten yapılmış (LOKE). Doğrudan PIT Oku'ya basabilirsin.")
+                return
+            }
             val req = "ODIN".toByteArray(StandardCharsets.US_ASCII)
             ch.conn.bulkTransfer(ch.epOut, req, req.size, 3000)
             val resp = ByteArray(4)
             val rec = ch.conn.bulkTransfer(ch.epIn, resp, resp.size, 3000)
             val txt = if (rec > 0) String(resp, 0, rec, StandardCharsets.US_ASCII) else "YOK"
+            if (txt == "LOKE") handshakeDone = true
             log("Handshake: '$txt' ($rec byte)")
         } ?: log("HATA: USB kanalı açılamadı.")
     }
@@ -213,22 +224,28 @@ class MainActivity : AppCompatActivity() {
     private fun readPit() {
         log("--- PIT OKUMA BAŞLADI ---")
         openOdinChannel()?.use { ch ->
-            // 1. ODIN -> LOKE
-            val req = "ODIN".toByteArray(StandardCharsets.US_ASCII)
-            ch.conn.bulkTransfer(ch.epOut, req, req.size, 3000)
-            val loke = ByteArray(4)
-            val lRec = ch.conn.bulkTransfer(ch.epIn, loke, loke.size, 3000)
-            val lStr = if (lRec > 0) String(loke, 0, lRec, StandardCharsets.US_ASCII) else ""
-            if (lStr != "LOKE") {
-                log("El sıkışma başarısız: '$lStr' (telefonu yeniden Download Mode'a al)")
-                return
+            // 1. ODIN -> LOKE (yalnızca daha önce yapılmadıysa)
+            if (!handshakeDone) {
+                val req = "ODIN".toByteArray(StandardCharsets.US_ASCII)
+                ch.conn.bulkTransfer(ch.epOut, req, req.size, 3000)
+                val loke = ByteArray(4)
+                val lRec = ch.conn.bulkTransfer(ch.epIn, loke, loke.size, 3000)
+                val lStr = if (lRec > 0) String(loke, 0, lRec, StandardCharsets.US_ASCII) else ""
+                if (lStr != "LOKE") {
+                    log("El sıkışma başarısız: '$lStr' (telefonu yeniden Download Mode'a al)")
+                    return
+                }
+                handshakeDone = true
+                log("El sıkışma OK (LOKE)")
+            } else {
+                log("Mevcut oturum kullanılıyor (ODIN atlandı)")
             }
-            log("El sıkışma OK (LOKE)")
 
             // 2. Begin Session (0x64) -> arg1=0
             val sessResp = sendCmd(ch, 0x64, 0)
             if (sessResp == null || sessResp.size < 8) {
                 log("Begin Session yanıt vermedi.")
+                handshakeDone = false
                 return
             }
             val sBuf = ByteBuffer.wrap(sessResp).order(ByteOrder.LITTLE_ENDIAN)
@@ -252,7 +269,7 @@ class MainActivity : AppCompatActivity() {
             while (offset < pitSize) {
                 val cmdBuf = ByteBuffer.allocate(1024).order(ByteOrder.LITTLE_ENDIAN)
                 cmdBuf.putInt(0x65)
-                cmdBuf.putInt(2) // dump part
+                cmdBuf.putInt(2)
                 cmdBuf.putInt(chunkIdx)
                 ch.conn.bulkTransfer(ch.epOut, cmdBuf.array(), 1024, 5000)
 
