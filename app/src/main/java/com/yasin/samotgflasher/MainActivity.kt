@@ -656,11 +656,24 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 val packetSize = 131072
-                sendCmd(ch, 0x64, 5, packetSize)
-                sendCmd(ch, 0x64, 2, totalSize)
+                val rPart = sendCmd(ch, 0x64, 5, packetSize)
+                log("CMD 0x64/5 (partSize) -> ${rPart?.joinToString("") { "%02x".format(it) } ?: "NULL"}")
+                val rTotal = sendCmd(ch, 0x64, 2, totalSize)
+                log("CMD 0x64/2 (totalSize) -> ${rTotal?.joinToString("") { "%02x".format(it) } ?: "NULL"}")
+
+                if (rPart == null && rTotal == null) {
+                    log("Oturum yenileniyor (0x64/0)...")
+                    sessionOpen = false
+                    if (!ensureSession(ch)) return
+                    val rPart2 = sendCmd(ch, 0x64, 5, packetSize)
+                    log("CMD 0x64/5 (2.) -> ${rPart2?.joinToString("") { "%02x".format(it) } ?: "NULL"}")
+                    val rTotal2 = sendCmd(ch, 0x64, 2, totalSize)
+                    log("CMD 0x64/2 (2.) -> ${rTotal2?.joinToString("") { "%02x".format(it) } ?: "NULL"}")
+                }
 
                 val partCount = (totalSize + packetSize - 1) / packetSize
                 val startResp = sendCmd(ch, 0x66, 0)
+                log("CMD 0x66/0 (start) -> ${startResp?.joinToString("") { "%02x".format(it) } ?: "NULL"}")
                 if (startResp == null) {
                     log("HATA: File Transfer başlatılamadı (0x66/0).")
                     return
