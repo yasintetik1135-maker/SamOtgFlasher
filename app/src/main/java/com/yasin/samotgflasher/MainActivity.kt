@@ -80,7 +80,8 @@ class MainActivity : AppCompatActivity() {
         val deviceType: Int,
         val identifier: Int,
         val partitionName: String,
-        val flashFileName: String
+        val flashFileName: String,
+        val sizeBytes: Long = 0L
     )
 
     private var recoveryEntry: PitEntry? = null
@@ -759,19 +760,24 @@ class MainActivity : AppCompatActivity() {
                     if (base + 132 > pitData.size) break
                     val devType = ByteBuffer.wrap(pitData, base + 4, 4).order(ByteOrder.LITTLE_ENDIAN).int
                     val id = ByteBuffer.wrap(pitData, base + 8, 4).order(ByteOrder.LITTLE_ENDIAN).int
+                    val blockCount = ByteBuffer.wrap(pitData, base + 24, 4).order(ByteOrder.LITTLE_ENDIAN).int.toLong() and 0xFFFFFFFFL
+                    val sizeBytes = blockCount * 512L
                     val partName = readCString(pitData, base + 36, 32)
                     val fileName = readCString(pitData, base + 68, 32)
                     if (partName.isNotBlank()) {
-                        val entry = PitEntry(devType, id, partName, fileName)
+                        val entry = PitEntry(devType, id, partName, fileName, sizeBytes)
                         pitEntries.add(entry)
                         if (partName.equals("RECOVERY", true)) {
                             recoveryEntry = entry
-                            log("RECOVERY bulundu: [$id] devType=$devType -> $fileName")
+                            log("RECOVERY bulundu: [$id] devType=$devType boyut=${formatBytes(sizeBytes)} ($sizeBytes byte) -> $fileName")
                         }
                     }
                 }
                 runOnUiThread {
-                    val labels = pitEntries.map { "[${it.identifier}] ${it.partitionName}" }
+                    val labels = pitEntries.map {
+                        if (it.sizeBytes > 0L) "[${it.identifier}] ${it.partitionName} (${formatBytes(it.sizeBytes)})"
+                        else "[${it.identifier}] ${it.partitionName}"
+                    }
                     val adp = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, labels)
                     spinnerPartition.adapter = adp
                     val recIdx = pitEntries.indexOfFirst { it.partitionName.equals("RECOVERY", true) }
@@ -851,6 +857,14 @@ class MainActivity : AppCompatActivity() {
                         return
                     }
                     recoveryEntry!!
+                }
+
+                if (entry.sizeBytes > 0L) {
+                    log("Hedef bölüm kapasitesi (${entry.partitionName}): ${formatBytes(entry.sizeBytes)} (${entry.sizeBytes} byte)")
+                    if (totalSize.toLong() > entry.sizeBytes) {
+                        log("HATA: İmaj boyutu ($totalSize byte) hedef bölüm kapasitesinden (${entry.sizeBytes} byte) BÜYÜK! Flaşlama iptal edildi.")
+                        return
+                    }
                 }
 
                 // Artik veriyi bosalt (mid-session claimInterface kaldirildi)
@@ -992,13 +1006,16 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 log("BAŞARILI! ${entry.partitionName} bölümüne yazıldı.")
+                val rEnd = sendCmd(ch, 0x67, 0)
+                log("CMD 0x67/0 (EndSession) -> ${rEnd?.joinToString("") { "%02x".format(it) } ?: "NULL"}")
                 if (cbAutoReboot.isChecked) {
-                    sendCmd(ch, 0x67, 0)
-                    sendCmd(ch, 0x67, 1)
+                    val rReb = sendCmd(ch, 0x67, 1)
+                    log("CMD 0x67/1 (Reboot) -> ${rReb?.joinToString("") { "%02x".format(it) } ?: "NULL"}")
                     closeActiveChannel()
                     log("Auto-Reboot gönderildi.")
                 } else {
-                    log("Şimdi 'Yeniden Başlat' butonuna basabilirsin.")
+                    closeActiveChannel()
+                    log("Oturum temizce kapatıldı (0x67/0). Artık kabloyu çıkarıp Ses Kısma + Güç (7 sn), ekran kararınca hemen Ses Açma + Güç ile doğrudan TWRP'ye girebilirsin.")
                 }
             }
         } catch (e: Exception) {
