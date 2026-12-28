@@ -73,6 +73,7 @@ class MainActivity : AppCompatActivity() {
     private var receiverRegistered = false
     private var handshakeDone = false
     private var sessionOpen = false
+    private var deviceProto = 0
     private var isBusy = false
 
     private data class PitEntry(
@@ -133,6 +134,7 @@ class MainActivity : AppCompatActivity() {
                     targetDevice = null
                     handshakeDone = false
                     sessionOpen = false
+                    deviceProto = 0
                     recoveryEntry = null
                     lastRawUsbName = null
                     lastRawUsbText = null
@@ -370,13 +372,29 @@ class MainActivity : AppCompatActivity() {
 
     private fun onDeviceReady(device: UsbDevice) {
         if (targetDevice?.deviceName != device.deviceName) {
-            handshakeDone = false
-            sessionOpen = false
+            closeActiveChannel()
+            deviceProto = 0
             recoveryEntry = null
         }
         targetDevice = device
-        tvDeviceStatus.text = "Cihaz: Samsung Bağlı (VID:0x${device.vendorId.toString(16)} PID:0x${device.productId.toString(16)})"
-        log("USB izni hazır: PID 0x${device.productId.toString(16)}")
+        val pid = device.productId
+        val downloadPids = setOf(0x685D, 0x685E, 0x68C3, 0x6601)
+        val modeLabel = when {
+            pid in downloadPids -> "Download Mode"
+            pid == 0x6860 -> "MTP/ADB (Download Mode DEĞİL!)"
+            else -> "Bilinmeyen Mod"
+        }
+        tvDeviceStatus.text = "Cihaz: Samsung Bağlı (VID:0x${device.vendorId.toString(16)} PID:0x${pid.toString(16)} - $modeLabel)"
+        log("USB izni hazır: VID 0x${device.vendorId.toString(16)} PID 0x${pid.toString(16)} ($modeLabel, ${device.interfaceCount} arayüz)")
+        if (pid == 0x6860) {
+            log("UYARI: PID 0x6860 normal Android (MTP/ADB) modudur. Telefonu Ses Açma ile geçilen 'Downloading...' ekranına alın!")
+        } else if (pid !in downloadPids) {
+            log("UYARI: PID 0x${pid.toString(16)} bilinen Samsung Download Mode PID'leri (0x685d/0x685e/0x68c3/0x6601) arasında değil.")
+        }
+        for (i in 0 until device.interfaceCount) {
+            val iface = device.getInterface(i)
+            log("  Arayüz[$i]: id=${iface.id} class=0x${iface.interfaceClass.toString(16)} sub=${iface.interfaceSubclass} proto=${iface.interfaceProtocol} eps=${iface.endpointCount}")
+        }
         updateButtons()
     }
 
@@ -384,8 +402,8 @@ class MainActivity : AppCompatActivity() {
         try {
             val list = usbManager.deviceList.values
             if (list.isEmpty()) {
-                handshakeDone = false
-                sessionOpen = false
+                closeActiveChannel()
+                deviceProto = 0
                 recoveryEntry = null
                 targetDevice = null
                 tvDeviceStatus.text = "Cihaz: Bağlı değil"
@@ -450,16 +468,19 @@ class MainActivity : AppCompatActivity() {
     private data class OdinChannel(
         val conn: UsbDeviceConnection,
         val iface: UsbInterface,
+        val commIface: UsbInterface?,
         val epIn: UsbEndpoint,
         val epOut: UsbEndpoint
     ) : AutoCloseable {
         override fun close() {
             try { conn.releaseInterface(iface) } catch (_: Exception) {}
+            if (commIface != null) {
+                try { conn.releaseInterface(commIface) } catch (_: Exception) {}
+            }
             try { conn.close() } catch (_: Exception) {}
         }
     }
 
-    
     private fun getOrOpenChannel(): OdinChannel? {
         activeChannel?.let {
             if (it.conn.fileDescriptor >= 0) return it
@@ -475,32 +496,135 @@ class MainActivity : AppCompatActivity() {
         activeChannel = null
         handshakeDone = false
         sessionOpen = false
+        deviceProto = 0
     }
 
     private fun openOdinChannel(): OdinChannel? {
         val device = targetDevice ?: return null
-        val conn = usbManager.openDevice(device) ?: return null
+        val conn = usbManager.openDevice(device) ?: run {
+            log("HATA: UsbManager.openDevice() null döndü.")
+            return null
+        }
+
+        var commIface: UsbInterface? = null
         for (i in 0 until device.interfaceCount) {
             val iface = device.getInterface(i)
-            if (iface.interfaceClass == UsbConstants.USB_CLASS_CDC_DATA || iface.endpointCount >= 2) {
-                var tmpIn: UsbEndpoint? = null
-                var tmpOut: UsbEndpoint? = null
-                for (e in 0 until iface.endpointCount) {
-                    val ep = iface.getEndpoint(e)
-                    if (ep.type == UsbConstants.USB_ENDPOINT_XFER_BULK) {
-                        if (ep.direction == UsbConstants.USB_DIR_IN) tmpIn = ep else tmpOut = ep
-                    }
-                }
-                if (tmpIn != null && tmpOut != null && conn.claimInterface(iface, true)) {
-                    return OdinChannel(conn, iface, tmpIn, tmpOut)
-                }
+            if (iface.interfaceClass == UsbConstants.USB_CLASS_COMM) {
+                commIface = iface
+                break
             }
         }
-        conn.close()
-        return null
+
+        var dataIface: UsbInterface? = null
+        var epIn: UsbEndpoint? = null
+        var epOut: UsbEndpoint? = null
+
+        // Pass 1: strictly prefer USB_CLASS_CDC_DATA with bulk IN & OUT
+        for (i in 0 until device.interfaceCount) {
+            val iface = device.getInterface(i)
+            if (iface.interfaceClass != UsbConstants.USB_CLASS_CDC_DATA) continue
+            var tmpIn: UsbEndpoint? = null
+            var tmpOut: UsbEndpoint? = null
+            for (e in 0 until iface.endpointCount) {
+                val ep = iface.getEndpoint(e)
+                if (ep.type == UsbConstants.USB_ENDPOINT_XFER_BULK) {
+                    if (ep.direction == UsbConstants.USB_DIR_IN) tmpIn = ep else tmpOut = ep
+                }
+            }
+            if (tmpIn != null && tmpOut != null) {
+                dataIface = iface
+                epIn = tmpIn
+                epOut = tmpOut
+                break
+            }
+        }
+
+        // Pass 2: fallback only if no CDC_DATA interface exists
+        if (dataIface == null) {
+            for (passVendor in listOf(true, false)) {
+                for (i in 0 until device.interfaceCount) {
+                    val iface = device.getInterface(i)
+                    if (passVendor && iface.interfaceClass != UsbConstants.USB_CLASS_VENDOR_SPEC) continue
+                    var tmpIn: UsbEndpoint? = null
+                    var tmpOut: UsbEndpoint? = null
+                    for (e in 0 until iface.endpointCount) {
+                        val ep = iface.getEndpoint(e)
+                        if (ep.type == UsbConstants.USB_ENDPOINT_XFER_BULK) {
+                            if (ep.direction == UsbConstants.USB_DIR_IN) tmpIn = ep else tmpOut = ep
+                        }
+                    }
+                    if (tmpIn != null && tmpOut != null) {
+                        dataIface = iface
+                        epIn = tmpIn
+                        epOut = tmpOut
+                        log("UYARI: CDC_DATA arayüzü bulunamadı; fallback arayüz id=${iface.id} class=0x${iface.interfaceClass.toString(16)} seçildi.")
+                        break
+                    }
+                }
+                if (dataIface != null) break
+            }
+        }
+
+        if (dataIface == null || epIn == null || epOut == null) {
+            log("HATA: Uygun USB bulk IN/OUT arayüzü bulunamadı.")
+            conn.close()
+            return null
+        }
+
+        var claimedComm: UsbInterface? = null
+        if (commIface != null) {
+            if (conn.claimInterface(commIface, true)) {
+                claimedComm = commIface
+            } else {
+                log("UYARI: COMM arayüzü (id=${commIface.id}) claim edilemedi; devam ediliyor.")
+            }
+        }
+
+        if (!conn.claimInterface(dataIface, true)) {
+            log("HATA: DATA arayüzü (id=${dataIface.id}) claim edilemedi.")
+            if (claimedComm != null) {
+                try { conn.releaseInterface(claimedComm) } catch (_: Exception) {}
+            }
+            conn.close()
+            return null
+        }
+
+        val setIfRes = conn.setInterface(dataIface)
+        val clrIn = conn.controlTransfer(0x02, 0x01, 0, epIn.address, null, 0, 1000)
+        val clrOut = conn.controlTransfer(0x02, 0x01, 0, epOut.address, null, 0, 1000)
+
+        val commIdx = commIface?.id ?: 0
+        val lineCoding = byteArrayOf(0x00, 0xC2.toByte(), 0x01, 0x00, 0x00, 0x00, 0x08) // 115200 8N1
+        val lcRes = conn.controlTransfer(0x21, 0x20, 0, commIdx, lineCoding, lineCoding.size, 1000)
+        val clsRes = conn.controlTransfer(0x21, 0x22, 0x0003, commIdx, null, 0, 1000) // DTR=1, RTS=1
+
+        log("Kanal açıldı: dataIf=${dataIface.id} (class=0x${dataIface.interfaceClass.toString(16)}), commIf=${commIface?.id ?: -1}, setIf=$setIfRes")
+        log("  epIn=0x${epIn.address.toString(16)} (maxPkt=${epIn.maxPacketSize}), epOut=0x${epOut.address.toString(16)} (maxPkt=${epOut.maxPacketSize})")
+        log("  CDC/halt: clrIn=$clrIn clrOut=$clrOut SET_LINE_CODING=$lcRes SET_CTRL_LINE_STATE=$clsRes")
+
+        val drainBuf = ByteArray(maxOf(512, epIn.maxPacketSize))
+        var drained = 0
+        repeat(4) {
+            val r = conn.bulkTransfer(epIn, drainBuf, drainBuf.size, 100)
+            if (r > 0) drained += r
+        }
+        if (drained > 0) log("Açılışta epIn temizlendi: $drained byte")
+
+        return OdinChannel(conn, dataIface, claimedComm, epIn, epOut)
     }
 
-    private fun sendCmd(ch: OdinChannel, cmd: Int, arg1: Int = 0, arg2: Int = 0, arg3: Int = 0, arg4: Int = 0, arg5: Int = 0, arg6: Int = 0, arg7: Int = 0): ByteArray? {
+    private fun sendCmd(
+        ch: OdinChannel,
+        cmd: Int,
+        arg1: Int = 0,
+        arg2: Int = 0,
+        arg3: Int = 0,
+        arg4: Int = 0,
+        arg5: Int = 0,
+        arg6: Int = 0,
+        arg7: Int = 0,
+        timeoutMs: Int = 8000
+    ): ByteArray? {
         val pkt = ByteBuffer.allocate(1024).order(ByteOrder.LITTLE_ENDIAN)
         pkt.putInt(cmd)
         pkt.putInt(arg1)
@@ -512,15 +636,15 @@ class MainActivity : AppCompatActivity() {
         pkt.putInt(arg7)
         val out = pkt.array()
         val t0 = System.currentTimeMillis()
-        val sent = ch.conn.bulkTransfer(ch.epOut, out, out.size, 8000)
+        val sent = ch.conn.bulkTransfer(ch.epOut, out, out.size, timeoutMs)
         val dt = System.currentTimeMillis() - t0
         if (sent <= 0) {
             log("USB OUT hatası cmd=0x${cmd.toString(16)} arg1=$arg1 sent=$sent fd=${ch.conn.fileDescriptor} ep=0x${ch.epOut.address.toString(16)} ${dt}ms")
             return null
         }
-        val resp = ByteArray(64)
+        val resp = ByteArray(maxOf(512, ch.epIn.maxPacketSize))
         val ti = System.currentTimeMillis()
-        val rec = ch.conn.bulkTransfer(ch.epIn, resp, resp.size, 8000)
+        val rec = ch.conn.bulkTransfer(ch.epIn, resp, resp.size, timeoutMs)
         val dti = System.currentTimeMillis() - ti
         if (rec <= 0) {
             log("USB IN hatası cmd=0x${cmd.toString(16)} arg1=$arg1 rec=$rec ${dti}ms")
@@ -532,16 +656,50 @@ class MainActivity : AppCompatActivity() {
     private fun ensureSession(ch: OdinChannel): Boolean {
         if (!handshakeDone) {
             val req = "ODIN".toByteArray(StandardCharsets.US_ASCII)
-            ch.conn.bulkTransfer(ch.epOut, req, req.size, 3000)
-            val loke = ByteArray(4)
-            val lRec = ch.conn.bulkTransfer(ch.epIn, loke, loke.size, 3000)
-            val lStr = if (lRec > 0) String(loke, 0, lRec, StandardCharsets.US_ASCII) else ""
-            if (lStr != "LOKE") {
-                log("El sıkışma başarısız: '$lStr'")
+            val lokeBuf = ByteArray(maxOf(512, ch.epIn.maxPacketSize))
+            var lastSent = 0
+            var lastRec = 0
+
+            for (attempt in 1..3) {
+                val sent = ch.conn.bulkTransfer(ch.epOut, req, req.size, 3000)
+                lastSent = sent
+                if (sent <= 0) {
+                    log("ODIN deneme #$attempt: sent=$sent (epOut halt temizleniyor)")
+                    ch.conn.controlTransfer(0x02, 0x01, 0, ch.epOut.address, null, 0, 1000)
+                    Thread.sleep(250)
+                    continue
+                }
+                val lRec = ch.conn.bulkTransfer(ch.epIn, lokeBuf, lokeBuf.size, 3000)
+                lastRec = lRec
+                if (lRec >= 4 && String(lokeBuf, 0, 4, StandardCharsets.US_ASCII) == "LOKE") {
+                    handshakeDone = true
+                    log("El sıkışma OK (LOKE, deneme #$attempt)")
+                    break
+                }
+                val hex = if (lRec > 0) lokeBuf.copyOf(minOf(lRec, 16)).joinToString("") { "%02x".format(it) } else ""
+                log("ODIN deneme #$attempt: sent=$sent, rec=$lRec, hex=$hex")
+                Thread.sleep(250)
+            }
+
+            if (!handshakeDone) {
+                log("ODIN yanıtı alınamadı; mevcut oturum (0x64/0) yoklanıyor...")
+                val probe = sendCmd(ch, 0x64, 0, timeoutMs = 4000)
+                if (probe != null && probe.size >= 8) {
+                    val pb = ByteBuffer.wrap(probe).order(ByteOrder.LITTLE_ENDIAN)
+                    val code = pb.int
+                    val proto = pb.int
+                    if (code == 0x64) {
+                        handshakeDone = true
+                        sessionOpen = true
+                        deviceProto = proto
+                        log("Mevcut el sıkışma algılandı; oturum açıldı (proto=$deviceProto)")
+                        return true
+                    }
+                }
+                closeActiveChannel()
+                log("El sıkışma başarısız (sent=$lastSent, rec=$lastRec). Telefonu Ses Kısma+Güç 7 sn ile kapatıp temiz Download Mode ('Downloading...') ekranına al ve OTG kabloyu yeniden tak.")
                 return false
             }
-            handshakeDone = true
-            log("El sıkışma OK (LOKE)")
         }
 
         if (!sessionOpen) {
@@ -551,9 +709,9 @@ class MainActivity : AppCompatActivity() {
                 handshakeDone = false
                 return false
             }
-            val proto = ByteBuffer.wrap(sessResp).order(ByteOrder.LITTLE_ENDIAN).getInt(4)
+            deviceProto = ByteBuffer.wrap(sessResp).order(ByteOrder.LITTLE_ENDIAN).getInt(4)
             sessionOpen = true
-            log("Oturum açıldı (proto=$proto)")
+            log("Oturum açıldı (proto=$deviceProto)")
         }
         return true
     }
@@ -575,7 +733,7 @@ class MainActivity : AppCompatActivity() {
             cmdBuf.putInt(chunkIdx)
             ch.conn.bulkTransfer(ch.epOut, cmdBuf.array(), 1024, 5000)
 
-            val tmp = ByteArray(500)
+            val tmp = ByteArray(maxOf(1024, ch.epIn.maxPacketSize))
             val r = ch.conn.bulkTransfer(ch.epIn, tmp, tmp.size, 5000)
             if (r <= 0) {
                 log("PIT parça #$chunkIdx okunamadı.")
@@ -695,9 +853,8 @@ class MainActivity : AppCompatActivity() {
                     recoveryEntry!!
                 }
 
-                // Arayuzu tazele, epOut/epIn stall temizle ve artik veriyi bosalt
-                ch.conn.claimInterface(ch.iface, true)
-                val drain = ByteArray(512)
+                // Artik veriyi bosalt (mid-session claimInterface kaldirildi)
+                val drain = ByteArray(maxOf(512, ch.epIn.maxPacketSize))
                 var drained = 0
                 while (ch.conn.bulkTransfer(ch.epIn, drain, drain.size, 150) > 0 && drained < 4096) {
                     drained += drain.size
@@ -705,17 +862,25 @@ class MainActivity : AppCompatActivity() {
                 if (drained > 0) log("epIn temizlendi: ~$drained byte")
 
                 val packetSize = 131072
-                val rPart = sendCmd(ch, 0x64, 5, packetSize)
-                log("CMD 0x64/5 (partSize) -> ${rPart?.joinToString("") { "%02x".format(it) } ?: "NULL"}")
+                val rPart = if (deviceProto != 0) {
+                    val res = sendCmd(ch, 0x64, 5, packetSize)
+                    log("CMD 0x64/5 (partSize=$packetSize) -> ${res?.joinToString("") { "%02x".format(it) } ?: "NULL"}")
+                    res
+                } else {
+                    log("CMD 0x64/5 atlandı (proto=0)")
+                    null
+                }
                 val rTotal = sendCmd(ch, 0x64, 2, totalSize)
-                log("CMD 0x64/2 (totalSize) -> ${rTotal?.joinToString("") { "%02x".format(it) } ?: "NULL"}")
+                log("CMD 0x64/2 (totalSize=$totalSize) -> ${rTotal?.joinToString("") { "%02x".format(it) } ?: "NULL"}")
 
-                if (rPart == null && rTotal == null) {
+                if ((deviceProto == 0 || rPart == null) && rTotal == null) {
                     log("Oturum yenileniyor (0x64/0)...")
                     sessionOpen = false
                     if (!ensureSession(ch)) return
-                    val rPart2 = sendCmd(ch, 0x64, 5, packetSize)
-                    log("CMD 0x64/5 (2.) -> ${rPart2?.joinToString("") { "%02x".format(it) } ?: "NULL"}")
+                    if (deviceProto != 0) {
+                        val rPart2 = sendCmd(ch, 0x64, 5, packetSize)
+                        log("CMD 0x64/5 (2.) -> ${rPart2?.joinToString("") { "%02x".format(it) } ?: "NULL"}")
+                    }
                     val rTotal2 = sendCmd(ch, 0x64, 2, totalSize)
                     log("CMD 0x64/2 (2.) -> ${rTotal2?.joinToString("") { "%02x".format(it) } ?: "NULL"}")
                 }
@@ -728,98 +893,109 @@ class MainActivity : AppCompatActivity() {
                     return
                 }
 
-                // Tüm dosyayı tek bir 0x66 sekansı olarak bildir
-                val seqHdr = sendCmd(ch, 0x66, 2, totalSize)
-                log("SEQ HDR (0x66/2 total=$totalSize) -> ${seqHdr?.joinToString("") { "%02x".format(it) } ?: "NULL"}")
-                if (seqHdr == null) {
-                    log("HATA: Sekans başlığı reddedildi (0x66/2).")
-                    return
-                }
-
-                var offset = 0
-                var partIdx = 0
+                val maxSeqParts = 240 // 240 * 131072 = 30 MiB per sequence
                 val padBuf = ByteArray(packetSize)
+                val ackBuf = ByteArray(maxOf(512, ch.epIn.maxPacketSize))
+                var seqOffset = 0
+                var seqIdx = 0
+                var globalPartIdx = 0
 
-                while (offset < totalSize) {
-                    val remaining = totalSize - offset
-                    val sendLen = minOf(packetSize, remaining)
-                    val isLast = (offset + sendLen >= totalSize)
+                while (seqOffset < totalSize) {
+                    val seqEffectiveBytes = minOf(maxSeqParts * packetSize, totalSize - seqOffset)
+                    val seqParts = (seqEffectiveBytes + packetSize - 1) / packetSize
+                    val seqPaddedBytes = seqParts * packetSize
+                    val isLastSeq = (seqOffset + seqEffectiveBytes >= totalSize)
 
-
-
-                    System.arraycopy(imgBytes, offset, padBuf, 0, sendLen)
-                    if (sendLen < packetSize) {
-                        java.util.Arrays.fill(padBuf, sendLen, packetSize, 0.toByte())
-                    }
-
-                    val usbChunk = 16384
-                    var off = 0
-                    while (off < packetSize) {
-                        val len = minOf(usbChunk, packetSize - off)
-                        val slice = padBuf.copyOfRange(off, off + len)
-                        val t0 = System.currentTimeMillis()
-                        val sent = ch.conn.bulkTransfer(ch.epOut, slice, len, 15000)
-                        val dt = System.currentTimeMillis() - t0
-                        if (sent != len) {
-                            log("HATA: Veri gönderimi koptu (#$partIdx off=$off sent=$sent/$len ${dt}ms).")
-                            return
-                        }
-                        off += sent
-                    }
-
-                    val ack = ByteArray(64)
-                    val tAck = System.currentTimeMillis()
-                    val rec = ch.conn.bulkTransfer(ch.epIn, ack, ack.size, 15000)
-                    val dtAck = System.currentTimeMillis() - tAck
-                    if (partIdx < 3) {
-                        val ackHex = if (rec > 0) ack.copyOf(rec).joinToString("") { "%02x".format(it) } else "NULL"
-                        log("ACK #$partIdx (${dtAck}ms) -> $ackHex")
-                    }
-                    if (rec <= 0) {
-                        log("HATA: Parça onayı alınamadı (#$partIdx, rec=$rec ${dtAck}ms).")
+                    val seqHdr = sendCmd(ch, 0x66, 2, seqPaddedBytes)
+                    log("SEQ #$seqIdx HDR (0x66/2 padded=$seqPaddedBytes eff=$seqEffectiveBytes) -> ${seqHdr?.joinToString("") { "%02x".format(it) } ?: "NULL"}")
+                    if (seqHdr == null) {
+                        log("HATA: Sekans başlığı reddedildi (0x66/2).")
                         return
                     }
 
-                    // Her 0x66/2 parçasını 0x66/3 ile flash'a yaz/kapat (son parçada eof=1)
+                    for (partInSeq in 0 until seqParts) {
+                        val fileOffset = seqOffset + partInSeq * packetSize
+                        val remaining = totalSize - fileOffset
+                        val sendLen = minOf(packetSize, remaining)
+                        val isLastPart = (fileOffset + sendLen >= totalSize)
 
+                        System.arraycopy(imgBytes, fileOffset, padBuf, 0, sendLen)
+                        if (sendLen < packetSize) {
+                            java.util.Arrays.fill(padBuf, sendLen, packetSize, 0.toByte())
+                        }
 
-                    offset += sendLen
-                    partIdx++
-                    val pct = (offset * 100L / totalSize).toInt()
-                    runOnUiThread { progressBar.progress = pct }
-                    if (partIdx % 16 == 0 || isLast) {
-                        log("Yazılıyor: %$pct ($partIdx / $partCount)")
+                        val usbChunk = 16384
+                        var off = 0
+                        while (off < packetSize) {
+                            val len = minOf(usbChunk, packetSize - off)
+                            val slice = padBuf.copyOfRange(off, off + len)
+                            val t0 = System.currentTimeMillis()
+                            val sent = ch.conn.bulkTransfer(ch.epOut, slice, len, 15000)
+                            val dt = System.currentTimeMillis() - t0
+                            if (sent != len) {
+                                log("HATA: Veri gönderimi koptu (#$globalPartIdx off=$off sent=$sent/$len ${dt}ms).")
+                                return
+                            }
+                            off += sent
+                        }
+
+                        val tAck = System.currentTimeMillis()
+                        val rec = ch.conn.bulkTransfer(ch.epIn, ackBuf, ackBuf.size, 15000)
+                        val dtAck = System.currentTimeMillis() - tAck
+                        if (globalPartIdx < 3) {
+                            val ackHex = if (rec > 0) ackBuf.copyOf(rec).joinToString("") { "%02x".format(it) } else "NULL"
+                            log("ACK #$globalPartIdx (${dtAck}ms) -> $ackHex")
+                        }
+                        if (rec <= 0) {
+                            log("HATA: Parça onayı alınamadı (#$globalPartIdx, rec=$rec ${dtAck}ms).")
+                            return
+                        }
+
+                        globalPartIdx++
+                        val doneBytes = minOf(fileOffset + sendLen, totalSize)
+                        val pct = (doneBytes * 100L / totalSize).toInt()
+                        runOnUiThread { progressBar.progress = pct }
+                        if (globalPartIdx % 16 == 0 || isLastPart) {
+                            log("Yazılıyor: %$pct ($globalPartIdx / $partCount)")
+                        }
                     }
-                }
 
-                // Tüm paketler bittikten sonra tek seferde flash'a yaz (eof=1)
-                val seqEnd = sendCmd(
-                    ch,
-                    0x66,
-                    3,
-                    0,
-                    totalSize,
-                    0,
-                    entry.deviceType,
-                    entry.identifier,
-                    1
-                )
-                log("END (0x66/3 total=$totalSize) -> ${seqEnd?.joinToString("") { "%02x".format(it) } ?: "NULL"}")
-                if (seqEnd == null || seqEnd.size < 4) {
-                    log("HATA: Flash bitiş onayı alınamadı (0x66/3).")
-                    return
-                }
-                val endCode = ByteBuffer.wrap(seqEnd).order(ByteOrder.LITTLE_ENDIAN).getInt(0)
-                if (endCode != 0x66) {
-                    log("UYARI: Beklenmeyen 0x66/3 cevabı: 0x${endCode.toString(16)}")
+                    // ZLP (non-fatal) before sequence end command
+                    ch.conn.bulkTransfer(ch.epOut, ByteArray(0), 0, 150)
+
+                    val eofFlag = if (isLastSeq) 1 else 0
+                    val seqEnd = sendCmd(
+                        ch,
+                        0x66,
+                        3,
+                        0,
+                        seqEffectiveBytes,
+                        0,
+                        entry.deviceType,
+                        entry.identifier,
+                        eofFlag,
+                        timeoutMs = 120000
+                    )
+                    log("SEQ #$seqIdx END (0x66/3 eff=$seqEffectiveBytes eof=$eofFlag) -> ${seqEnd?.joinToString("") { "%02x".format(it) } ?: "NULL"}")
+                    if (seqEnd == null || seqEnd.size < 4) {
+                        log("HATA: Flash bitiş onayı alınamadı (0x66/3).")
+                        return
+                    }
+                    val endCode = ByteBuffer.wrap(seqEnd).order(ByteOrder.LITTLE_ENDIAN).getInt(0)
+                    if (endCode != 0x66) {
+                        log("HATA: Beklenmeyen 0x66/3 cevabı: 0x${endCode.toString(16)}")
+                        return
+                    }
+
+                    seqOffset += seqEffectiveBytes
+                    seqIdx++
                 }
 
                 log("BAŞARILI! ${entry.partitionName} bölümüne yazıldı.")
                 if (cbAutoReboot.isChecked) {
                     sendCmd(ch, 0x67, 0)
                     sendCmd(ch, 0x67, 1)
-                    sessionOpen = false
-                    handshakeDone = false
+                    closeActiveChannel()
                     log("Auto-Reboot gönderildi.")
                 } else {
                     log("Şimdi 'Yeniden Başlat' butonuna basabilirsin.")
